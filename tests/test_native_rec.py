@@ -128,6 +128,11 @@ def test_device_by_name():
     assert ":MacBook Pro Microphone" in native_rec.build_cmd("MacBook Pro Microphone", "/x.m4a")
 
 
+def test_build_cmd_overwrites_without_prompt():
+    cmd = native_rec.build_cmd("0", "/x.m4a")
+    assert "-y" in cmd and cmd.index("-y") < cmd.index("-i")
+
+
 def test_silence_warning(env):
     client, db, mp = env
     mp.setattr(native_rec, "SILENCE_S", 0)

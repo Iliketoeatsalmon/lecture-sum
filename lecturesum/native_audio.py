@@ -78,7 +78,7 @@ def list_devices() -> list[dict]:
 
 
 def build_cmd(device: str, path: str) -> list[str]:
-    return [peaks._ffmpeg(), "-hide_banner", "-nostats", "-loglevel", "error",
+    return [peaks._ffmpeg(), "-y", "-hide_banner", "-nostats", "-loglevel", "error",
             "-f", "avfoundation", "-i", f":{device or 'default'}",
             "-map", "0:a", "-ac", "1", "-ar", "48000", "-c:a", "aac", "-b:a", "96k",
             "-f", "mp4", "-movflags", "+frag_keyframe+empty_moov+default_base_moof", path,
