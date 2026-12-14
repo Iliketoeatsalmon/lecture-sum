@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import config, events, fs_guard, health, native_rec, recording, storage
+from . import config, paths, events, fs_guard, health, native_rec, recording, storage
 from .api_courses import make_router as courses_router
 from .api_docs import make_router as docs_router
 from .api_jobs import make_router
@@ -157,6 +157,7 @@ def create_app(db: DB, worker: Worker, *, web_dir: Path | None = None) -> FastAP
 
     catalog = Catalog(db)
     catalog.migrate(config.load().get("courses") or [])
+    catalog.sweep_orphans(paths.home() / "documents")
     app.include_router(make_router(db, worker, catalog))
     app.include_router(_system_router(db, worker))  # before courses router: /courses/suggest
     app.include_router(courses_router(db, catalog))

@@ -195,8 +195,8 @@ class Catalog:
         row = self._conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
         return Document(**dict(row)) if row else None
 
-    def create_document(self, *, course_id, title, filename, path, pages, size, sha256) -> Document:
-        did, now = uuid.uuid4().hex[:12], _now()
+    def create_document(self, *, course_id, title, filename, path, pages, size, sha256, doc_id=None) -> Document:
+        did, now = doc_id or uuid.uuid4().hex[:12], _now()
         with self._lock:
             self._conn.execute(
                 "INSERT INTO documents (id, course_id, title, filename, path, pages, size, sha256, created_at, updated_at)"
@@ -244,6 +244,22 @@ class Catalog:
         with self._lock:
             self._conn.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
             self._conn.commit()
+
+    def sweep_orphans(self, docs_dir) -> None:
+        """Drop never-packed rows with a missing file, and stray *.part files."""
+        import os
+        from pathlib import Path
+        with self._lock:
+            rows = self._conn.execute("SELECT id, path FROM documents WHERE pack_status = 'none'").fetchall()
+            for r in rows:
+                if not r["path"] or not os.path.isfile(r["path"]):
+                    self._conn.execute("DELETE FROM documents WHERE id = ?", (r["id"],))
+            self._conn.commit()
+        for p in Path(docs_dir).glob("**/*.part"):
+            try:
+                p.unlink()
+            except OSError:
+                pass
 
     def next_pack(self) -> Document | None:
         with self._lock:

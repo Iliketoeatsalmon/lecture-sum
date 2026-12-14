@@ -77,3 +77,33 @@ def test_delete(ctx):
     cat.update_document(d["id"], pack_status="done")
     assert c.delete(f"/api/documents/{d['id']}").status_code == 200
     assert not os.path.exists(d["path"]) and c.get(f"/api/documents/{d['id']}").status_code == 404
+
+
+def test_copy_failure_leaves_nothing(ctx, monkeypatch):
+    c, cid, db = ctx
+    import shutil
+
+    def boom(src, dst):
+        open(dst, "wb").write(b"x")
+        raise OSError("disk")
+    monkeypatch.setattr(shutil, "copyfile", boom)
+    cl = TestClient(c.app, base_url="http://127.0.0.1", raise_server_exceptions=False)
+    assert up(cl, cid).status_code == 500
+    assert Catalog(db).documents() == []
+    from lecturesum import paths
+    assert list((paths.home() / "documents").rglob("*.*")) == []
+
+
+def test_sweep_orphans(ctx):
+    c, cid, db = ctx
+    from lecturesum import paths
+    cat = Catalog(db)
+    kw = dict(course_id=cid, title="t", filename="f", pages=1, size=1)
+    cat.create_document(path="", sha256="a", **kw)
+    keep = cat.create_document(path="", sha256="b", **kw)
+    cat.update_document(keep.id, pack_status="done")
+    part = paths.home() / "documents" / cid / "z.pdf.part"
+    part.parent.mkdir(parents=True, exist_ok=True)
+    part.write_bytes(b"x")
+    cat.sweep_orphans(paths.home() / "documents")
+    assert [d.id for d in cat.documents()] == [keep.id] and not part.exists()

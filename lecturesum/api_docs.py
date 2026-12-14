@@ -5,6 +5,7 @@ import hashlib
 import os
 import shutil
 import tempfile
+import uuid
 from dataclasses import asdict
 from pathlib import Path
 
@@ -23,6 +24,11 @@ def _unlink(p) -> None:
         os.unlink(p)
     except OSError:
         pass
+
+
+def _write(tmp, h, chunk) -> None:
+    h.update(chunk)
+    tmp.write(chunk)
 
 
 def make_router(catalog: Catalog) -> APIRouter:
@@ -46,16 +52,18 @@ def make_router(catalog: Catalog) -> APIRouter:
         dup = catalog.find_document_by_sha(course_id, sha)
         if dup:
             return {**dd(dup), "duplicate": True}
-        doc = catalog.create_document(course_id=course_id, title=title, filename=filename, path="",
-                                      pages=info["pages"], size=size, sha256=sha)
-        dest = paths.home() / "documents" / course_id / f"{doc.id}.pdf"
+        did = uuid.uuid4().hex[:12]
+        dest = paths.home() / "documents" / course_id / f"{did}.pdf"
+        part = dest.with_name(dest.name + ".part")
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(tmp, dest)
-            doc = catalog.update_document(doc.id, path=str(dest))
-        except Exception:
+            shutil.copyfile(tmp, part)
+            os.replace(part, dest)
+            doc = catalog.create_document(course_id=course_id, title=title, filename=filename, path=str(dest),
+                                          pages=info["pages"], size=size, sha256=sha, doc_id=did)
+        except BaseException:
+            _unlink(part)
             _unlink(dest)
-            catalog.delete_document(doc.id)
             raise
         return dd(doc)
 
@@ -74,8 +82,7 @@ def make_router(catalog: Catalog) -> APIRouter:
                     size += len(chunk)
                     if size > MAX_BYTES:
                         return JSONResponse({"detail": "ไฟล์ใหญ่เกินไป (สูงสุด 200 MB)"}, status_code=413)
-                    h.update(chunk)
-                    await run_in_threadpool(tmp.write, chunk)
+                    await run_in_threadpool(_write, tmp, h, chunk)
             return await run_in_threadpool(_store, tmp.name, course_id, name, orig, h.hexdigest(), size)
         finally:
             _unlink(tmp.name)
