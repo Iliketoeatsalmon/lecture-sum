@@ -83,11 +83,11 @@ class Catalog:
         return self._conn.execute(
             "SELECT * FROM courses WHERE LOWER(name) = LOWER(?)", (norm_name(name),)).fetchone()
 
-    def _insert_course(self, name: str, color: str | None) -> str:
+    def _insert_course(self, name: str, color: str | None, course_id: str | None = None) -> str:
         name = norm_name(name)
         if self._dup(name):
             raise ValueError("duplicate")
-        cid, now = uuid.uuid4().hex[:12], _now()
+        cid, now = course_id or uuid.uuid4().hex[:12], _now()
         try:
             self._conn.execute(
                 "INSERT INTO courses (id, name, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
@@ -155,9 +155,9 @@ class Catalog:
             self._conn.commit()
             return self._get_course(cid)
 
-    def create_course(self, name, color=None) -> Course:
+    def create_course(self, name, color=None, course_id=None) -> Course:
         with self._lock:
-            cid = self._insert_course(name, color)
+            cid = self._insert_course(name, color, course_id)
             self._conn.commit()
             return self._get_course(cid)
 

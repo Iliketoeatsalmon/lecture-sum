@@ -13,7 +13,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import events, paths, pdfinfo
+from . import events, importers
 from .catalog import Catalog, Document
 
 MAX_BYTES = 200 * 1024 * 1024
@@ -45,27 +45,8 @@ def make_router(catalog: Catalog, worker=None) -> APIRouter:
         return d
 
     def _store(tmp: str, course_id: str, title: str, filename: str, sha: str, size: int):
-        try:
-            info = pdfinfo.inspect(tmp)
-        except pdfinfo.PdfError as e:
-            raise HTTPException(422, str(e)) from None
-        dup = catalog.find_document_by_sha(course_id, sha)
-        if dup:
-            return {**dd(dup), "duplicate": True}
-        did = uuid.uuid4().hex[:12]
-        dest = paths.home() / "documents" / course_id / f"{did}.pdf"
-        part = dest.with_name(dest.name + ".part")
-        try:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(tmp, part)
-            os.replace(part, dest)
-            doc = catalog.create_document(course_id=course_id, title=title, filename=filename, path=str(dest),
-                                          pages=info["pages"], size=size, sha256=sha, doc_id=did)
-        except BaseException:
-            _unlink(part)
-            _unlink(dest)
-            raise
-        return dd(doc)
+        doc, dup = importers.store_document(catalog, tmp, course_id, title, filename, sha, size)
+        return {**dd(doc), "duplicate": True} if dup else dd(doc)
 
     @r.post("/courses/{course_id}/documents")
     async def import_doc(course_id: str, file: UploadFile = File(...), title: str | None = Form(None)):

@@ -75,11 +75,11 @@ class DB:
         return self._to_job(row) if row else None
 
     def create_job(self, *, title, type, course, lang, audio_path, status="queued", duration=0.0, mime=None,
-                   course_id=None) -> Job:
+                   course_id=None, job_id=None, created_at=None) -> Job:
         if status not in STATUSES:
             raise ValueError(f"bad status: {status}")
-        job_id = uuid.uuid4().hex[:12]
-        created = datetime.now().isoformat(timespec="microseconds")
+        job_id = job_id or uuid.uuid4().hex[:12]
+        created = created_at or datetime.now().isoformat(timespec="microseconds")
         with self._lock:
             self._conn.execute(
                 "INSERT INTO jobs (id, title, type, course, lang, status, audio_path, duration, mime, created_at, course_id, updated_at)"

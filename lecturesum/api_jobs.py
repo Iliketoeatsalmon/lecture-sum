@@ -12,7 +12,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import config, core, peaks, storage
+from . import config, core, importers, peaks, storage
 from .catalog import Catalog
 from .db import DB, Job
 from .worker import Worker
@@ -62,30 +62,9 @@ def make_router(db: DB, worker: Worker, catalog: Catalog | None = None) -> APIRo
         return job
 
     def _import(tmp_name, title, type, course, lang, use_local=False, course_id=None):
-        _, duration = core.probe_audio(tmp_name)
-        if not duration or duration <= 0:
-            return JSONResponse({"detail": "อ่านไฟล์เสียงไม่ได้"}, status_code=422)
-        cfg = config.load()
-        audio_dir = config.DEFAULTS["audio_dir"] if use_local else cfg["audio_dir"]
-        cid, cname = resolve_course(catalog, course_id, course)
-        job = db.create_job(title=title, type=type, course=cname, course_id=cid,
-                            lang=lang or cfg["default_lang"], audio_path=None,
-                            status="queued", duration=duration)
-        try:
-            dst = storage.import_file(Path(tmp_name), audio_dir, job.id)
-            job = db.update(job.id, audio_path=str(dst))
-        except storage.StorageUnavailable:
-            db.delete(job.id)
-            return JSONResponse({"detail": "ที่เก็บเสียงไม่พร้อม",
-                                 "storage": storage.status(audio_dir).to_dict()}, status_code=409)
-        except OSError as e:
-            db.delete(job.id)
-            return JSONResponse({"detail": f"บันทึกไฟล์ไม่สำเร็จ: {e}"}, status_code=507)
-        except BaseException:
-            db.delete(job.id)
-            raise
-        worker.wake()
-        return job_to_dict(job, db)
+        job = importers.import_audio(db, catalog, worker, tmp_name, title, type, course, lang,
+                                     use_local, course_id)
+        return job if isinstance(job, JSONResponse) else job_to_dict(job, db)
 
     @r.post("/jobs")
     async def create_job(file: UploadFile = File(...), title: str | None = Form(None),
