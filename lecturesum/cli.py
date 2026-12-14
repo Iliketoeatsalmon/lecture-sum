@@ -117,7 +117,9 @@ def run(args):
 def run_app():
     try:
         from lecturesum import desktop
-    except ImportError:
+    except ImportError as e:
+        if e.name != "lecturesum.desktop":
+            raise
         print("ยังไม่ได้ติดตั้งหน้าจอแอป (lecturesum.desktop) — ยังใช้ได้เฉพาะโหมดคำสั่ง", file=sys.stderr)
         return 1
     return desktop.run() or 0
