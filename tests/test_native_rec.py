@@ -171,3 +171,22 @@ def test_stall_warning_with_clock(env):
     assert rec.status()["warning"] is None
     now[0] = 111.0
     assert rec.status()["warning"] == native_rec.STALL_MSG
+
+
+def test_reader_error_cap_keeps_draining(env):
+    client, db, mp = env
+    proc = FakeProc([pcm(1000)], fail_reads=8)  # more failures than the cap, then data
+    mp.setattr(native_rec.subprocess, "Popen", lambda cmd, **kw: proc)
+    client.post("/api/native/start", json={"type": "memo"})
+    wait_for(client, "recording")  # data was still read after the cap
+    client.post("/api/native/stop")
+
+
+def test_cancel_while_starting_discards(env):
+    client, db, mp = env
+    proc = FakeProc([], block=True)  # no PCM ever (permission prompt pending)
+    mp.setattr(native_rec.subprocess, "Popen", lambda cmd, **kw: proc)
+    client.post("/api/native/start", json={"type": "memo"})
+    assert client.get("/api/native/status").json()["state"] == "starting"
+    assert client.post("/api/native/stop").json() == {"discarded": True}
+    assert db.list() == [] and client.get("/api/native/status").json()["state"] == "idle"

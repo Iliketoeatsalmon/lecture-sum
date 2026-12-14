@@ -54,6 +54,11 @@ export function createNativeRecorder({ onLevel = () => {}, onTime = () => {}, on
     st = 'starting';
     let job;
     try { job = await api.post('/api/native/start', meta); } catch (e) { st = 'idle'; throw e; }
+    if (cancelled) { // cancel pressed while /start was in flight: stop the server too
+      st = 'idle';
+      try { await api.post('/api/native/stop'); } catch (e) { /* ignore */ }
+      throw { status: 0, detail: 'ยกเลิกแล้ว', cancelled: true };
+    }
     try { await waitFirst(); } catch (e) { st = 'idle'; throw e; }
     st = 'recording';
     emit({ job });

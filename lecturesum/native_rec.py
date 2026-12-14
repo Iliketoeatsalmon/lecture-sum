@@ -53,6 +53,7 @@ class NativeRecorder:
         self.permission, self.warning = False, None
         self.level, self.spawned, self.t0, self.last_pcm = 0.0, 0.0, None, 0.0
         self.stderr, self.heard, self.stalled = "", False, False
+        self.carry = b""
         self.done = threading.Event()
 
     def _elapsed(self) -> float:
@@ -101,11 +102,14 @@ class NativeRecorder:
                 self.job = job
                 try:
                     self._spawn(cfg.get("input_device") or "default")
+                    spawn_err = None
                 except OSError as e:
-                    self.job = None
-                    self._drop(job)
-                    raise HTTPException(500, f"เริ่มอัดไม่สำเร็จ: {e}")
-                self.state = "starting"
+                    self.job, spawn_err = None, e
+                if spawn_err is None:
+                    self.state = "starting"
+            if spawn_err is not None:
+                self._drop(job)
+                raise HTTPException(500, f"เริ่มอัดไม่สำเร็จ: {spawn_err}")
             recording.start_caffeinate()
             events.bump()
             return job_to_dict(job, self.db)
@@ -141,6 +145,8 @@ class NativeRecorder:
             pass
 
     def _feed(self, proc, data: bytes):
+        data = self.carry + data
+        self.carry = data[-1:] if len(data) % 2 else b""
         db = pcm_db(data)
         if db is None:
             return
@@ -170,9 +176,12 @@ class NativeRecorder:
             except Exception:
                 log.exception("ffmpeg stdout read failed")
                 fails += 1
-                if fails >= 5:
-                    break
+                if fails >= 5:  # never stop reading while ffmpeg is alive (pipe would fill and block it)
+                    if proc.poll() is not None:
+                        break
+                    time.sleep(0.05)
                 continue
+            fails = 0
             if not data:
                 break
             try:
@@ -244,7 +253,7 @@ class NativeRecorder:
                 raise HTTPException(409, "ไม่ได้กำลังอัดอยู่")
             graceful = self.state == "recording"
             self.state = "stopping"
-            proc, done, job = self.proc, self.done, self.job
+            proc, done, job, had_pcm = self.proc, self.done, self.job, self.t0 is not None
         try:
             if graceful:
                 try:
@@ -268,6 +277,12 @@ class NativeRecorder:
             except OSError:
                 pass
         if job is None:
+            return {"discarded": True}
+        path = job.audio_path
+        size = os.path.getsize(path) if path and os.path.exists(path) else 0
+        if not had_pcm and size <= HEADER_MAX:  # cancel before any audio: never queue a header-only job
+            self._drop(job)
+            events.bump()
             return {"discarded": True}
         try:
             return self.finalize(job)
