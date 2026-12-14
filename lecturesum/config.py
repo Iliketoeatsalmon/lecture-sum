@@ -20,6 +20,8 @@ DEFAULTS = {
     "input_device": "default",
     "claude_model": "sonnet",
     "whisper_model": "mlx-community/whisper-large-v3-turbo",
+    "sync_enabled": False,
+    "sync_port": 47820,
 }
 
 

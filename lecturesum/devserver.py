@@ -5,7 +5,7 @@ from pathlib import Path
 
 import uvicorn
 
-from . import events, paths, recording
+from . import config, events, paths, recording
 from .db import DB
 from .server import create_app
 from .worker import Worker
@@ -32,8 +32,11 @@ def main() -> None:
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
     try:
+        if config.load().get("sync_enabled"):
+            app.state.sync.start()
         server.run()
     finally:
+        app.state.sync.stop()
         recording.shutdown()
 
 
