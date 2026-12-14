@@ -42,6 +42,13 @@ _DOC_FIELDS = {f.name for f in fields(Document)} - {"id", "course_id", "created_
 _DOC_LIST_COLS = ", ".join(f.name if f.name != "pack_md" else "NULL AS pack_md" for f in fields(Document))
 
 
+def norm_name(name) -> str:
+    n = " ".join(str(name or "").split())
+    if not n:
+        raise ValueError("empty")
+    return n
+
+
 def _now() -> str:
     return datetime.now().isoformat(timespec="microseconds")
 
@@ -66,7 +73,19 @@ class Catalog:
         n = self._conn.execute("SELECT COUNT(*) FROM courses").fetchone()[0]
         return PRESET_COLORS[n % len(PRESET_COLORS)]
 
+    def _dup(self, name: str, exclude=None) -> bool:
+        row = self._conn.execute(
+            "SELECT 1 FROM courses WHERE LOWER(name) = LOWER(?) AND id IS NOT ?", (name, exclude)).fetchone()
+        return row is not None
+
+    def _by_name(self, name):
+        return self._conn.execute(
+            "SELECT * FROM courses WHERE LOWER(name) = LOWER(?)", (norm_name(name),)).fetchone()
+
     def _insert_course(self, name: str, color: str | None) -> str:
+        name = norm_name(name)
+        if self._dup(name):
+            raise ValueError("duplicate")
         cid, now = uuid.uuid4().hex[:12], _now()
         try:
             self._conn.execute(
@@ -82,15 +101,18 @@ class Catalog:
 
     def migrate(self, settings_courses: list[dict]) -> None:
         with self._lock:
-            names = [(c["name"], c.get("color")) for c in settings_courses if c.get("name")]
+            names = [(c["name"], c.get("color")) for c in settings_courses if str(c.get("name") or "").strip()]
             names += [(r[0], None) for r in self._conn.execute(
-                "SELECT DISTINCT course FROM jobs WHERE course IS NOT NULL AND course != '' ORDER BY course")]
+                "SELECT DISTINCT course FROM jobs WHERE course IS NOT NULL AND TRIM(course) != '' ORDER BY course")]
             for name, color in names:
-                if not self._conn.execute("SELECT 1 FROM courses WHERE name = ?", (name,)).fetchone():
+                if not self._by_name(name):
                     self._insert_course(name, color)
-            self._conn.execute(
-                "UPDATE jobs SET course_id = (SELECT id FROM courses WHERE courses.name = jobs.course)"
-                " WHERE course_id IS NULL AND course IS NOT NULL")
+            for jid, cname in self._conn.execute(
+                    "SELECT id, course FROM jobs WHERE course_id IS NULL AND course IS NOT NULL").fetchall():
+                if str(cname).strip():
+                    row = self._by_name(cname)
+                    self._conn.execute("UPDATE jobs SET course_id = ?, course = ? WHERE id = ?",
+                                       (row["id"], row["name"], jid))
             self._conn.commit()
 
     def courses(self, include_archived=False) -> list[Course]:
@@ -104,12 +126,12 @@ class Catalog:
 
     def course_by_name(self, name) -> Course | None:
         with self._lock:
-            row = self._conn.execute("SELECT * FROM courses WHERE name = ?", (name,)).fetchone()
+            row = self._by_name(name)
             return _course(row) if row else None
 
     def ensure_course(self, name) -> Course:
         with self._lock:
-            row = self._conn.execute("SELECT * FROM courses WHERE name = ?", (name,)).fetchone()
+            row = self._by_name(name)
             if row:
                 return _course(row)
             cid = self._insert_course(name, None)
@@ -126,10 +148,17 @@ class Catalog:
         with self._lock:
             if self._get_course(course_id) is None:
                 raise KeyError(course_id)
+            old = self._get_course(course_id).name
+            if name is not None:
+                name = norm_name(name)
+                if self._dup(name, exclude=course_id):
+                    raise ValueError("duplicate")
             try:
                 if name is not None:
                     self._conn.execute("UPDATE courses SET name = ? WHERE id = ?", (name, course_id))
-                    self._conn.execute("UPDATE jobs SET course = ? WHERE course_id = ?", (name, course_id))
+                    self._conn.execute(
+                        "UPDATE jobs SET course = ?, course_id = ? WHERE course_id = ?"
+                        " OR (course_id IS NULL AND course = ?)", (name, course_id, course_id, old))
                 if color is not None:
                     self._conn.execute("UPDATE courses SET color = ? WHERE id = ?", (color, course_id))
                 self._conn.execute("UPDATE courses SET updated_at = ? WHERE id = ?", (_now(), course_id))

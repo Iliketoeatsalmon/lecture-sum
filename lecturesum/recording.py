@@ -98,6 +98,7 @@ class NewRecording(BaseModel):
     title: str | None = None
     type: str
     course: str | None = None
+    course_id: str | None = None
     lang: str | None = None
     mime: str = "audio/mp4"
     use_local: int = 0
@@ -108,7 +109,10 @@ class Pin(BaseModel):
     label: str | None = None
 
 
-def router(db: DB, worker: Worker, clock=time.monotonic) -> APIRouter:
+def router(db: DB, worker: Worker, clock=time.monotonic, catalog=None) -> APIRouter:
+    from .api_courses import resolve_course
+    from .catalog import Catalog
+    catalog = catalog or Catalog(db)
     r = APIRouter(prefix="/api")
     seqs: dict[str, int] = {}
     last_chunk: dict[str, float] = {}
@@ -179,11 +183,12 @@ def router(db: DB, worker: Worker, clock=time.monotonic) -> APIRouter:
     def create(body: NewRecording):
         check_type(body.type)
         check_lang(body.lang)
+        cid, cname = resolve_course(catalog, body.course_id, body.course)
         cfg = config.load()
         audio_dir = config.DEFAULTS["audio_dir"] if body.use_local else cfg["audio_dir"]
         ext = "webm" if "webm" in body.mime else "m4a"
         title = body.title or "บันทึก " + datetime.now().strftime("%Y-%m-%d %H:%M")
-        job = db.create_job(title=title, type=body.type, course=body.course,
+        job = db.create_job(title=title, type=body.type, course=cname, course_id=cid,
                             lang=body.lang or cfg["default_lang"], audio_path=None,
                             status="recording", mime=body.mime)
         try:

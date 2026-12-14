@@ -32,6 +32,7 @@ class NativeStart(BaseModel):
     title: str | None = None
     type: str
     course: str | None = None
+    course_id: str | None = None
     lang: str | None = None
     use_local: int = 0
 
@@ -41,8 +42,10 @@ class NativePin(BaseModel):
 
 
 class NativeRecorder:
-    def __init__(self, db, worker, finalize, clock=time.monotonic):
+    def __init__(self, db, worker, finalize, clock=time.monotonic, catalog=None):
+        from .catalog import Catalog
         self.db, self.worker, self.finalize, self.clock = db, worker, finalize, clock
+        self.catalog = catalog or Catalog(db)
         self.lock = threading.RLock()
         self._busy = False
         self._reset()
@@ -77,6 +80,8 @@ class NativeRecorder:
     def start(self, body: NativeStart):
         check_type(body.type)
         check_lang(body.lang)
+        from .api_courses import resolve_course
+        cid, cname = resolve_course(self.catalog, body.course_id, body.course)
         with self.lock:
             if self._busy or self.state in ("starting", "recording", "stopping"):
                 raise HTTPException(409, "กำลังอัดอยู่แล้ว")
@@ -86,7 +91,7 @@ class NativeRecorder:
             cfg = config.load()
             audio_dir = config.DEFAULTS["audio_dir"] if body.use_local else cfg["audio_dir"]
             title = body.title or "บันทึก " + datetime.now().strftime("%Y-%m-%d %H:%M")
-            job = self.db.create_job(title=title, type=body.type, course=body.course,
+            job = self.db.create_job(title=title, type=body.type, course=cname, course_id=cid,
                                      lang=body.lang or cfg["default_lang"], audio_path=None,
                                      status="recording", mime="audio/mp4")
             try:
@@ -313,9 +318,9 @@ def shutdown() -> None:
 atexit.register(shutdown)
 
 
-def router(db, worker, finalize) -> APIRouter:
+def router(db, worker, finalize, catalog=None) -> APIRouter:
     global _current
-    rec = _current = NativeRecorder(db, worker, finalize)
+    rec = _current = NativeRecorder(db, worker, finalize, catalog=catalog)
     r = APIRouter(prefix="/api/native")
 
     @r.get("/status")
