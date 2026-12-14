@@ -92,3 +92,18 @@ def test_settings_put_ignores_unknown(client):
     assert r.status_code == 200
     s = c.get("/api/settings").json()
     assert "bogus" not in s and s["theme"] == "dark"
+
+def test_import_unexpected_error_leaves_no_job(client, monkeypatch):
+    from lecturesum import storage
+    c, db = client
+    def boom(*a, **k): raise RuntimeError("x")
+    monkeypatch.setattr(storage, "import_file", boom)
+    with pytest.raises(RuntimeError):
+        c.post("/api/jobs", files={"file": ("lec.wav", wav_bytes(), "audio/wav")})
+    assert db.list() == []
+
+def test_peaks_decode_failure_raises(tmp_path):
+    from lecturesum import peaks
+    p = tmp_path / "bad.wav"; p.write_bytes(b"garbage")
+    with pytest.raises(RuntimeError):
+        peaks.compute(str(p))

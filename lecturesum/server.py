@@ -102,7 +102,8 @@ def _system_router(db: DB, worker: Worker) -> APIRouter:
             while True:
                 if await request.is_disconnected():
                     return
-                st = storage.status(config.load()["audio_dir"]).to_dict()
+                st = await asyncio.to_thread(
+                    lambda: storage.status(config.load()["audio_dir"]).to_dict())
                 cur = (events.version(), st["available"])
                 if cur != last:
                     last = cur

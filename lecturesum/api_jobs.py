@@ -7,6 +7,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 
 from . import config, core, peaks, storage
@@ -41,6 +42,30 @@ def make_router(db: DB, worker: Worker) -> APIRouter:
             raise HTTPException(404, "ไม่พบงานนี้")
         return job
 
+    def _import(tmp_name, title, type, course, lang):
+        _, duration = core.probe_audio(tmp_name)
+        if not duration or duration <= 0:
+            return JSONResponse({"detail": "อ่านไฟล์เสียงไม่ได้"}, status_code=422)
+        cfg = config.load()
+        job = db.create_job(title=title, type=type, course=course,
+                            lang=lang or cfg["default_lang"], audio_path=None,
+                            status="queued", duration=duration)
+        try:
+            dst = storage.import_file(Path(tmp_name), cfg["audio_dir"], job.id)
+            job = db.update(job.id, audio_path=str(dst))
+        except storage.StorageUnavailable:
+            db.delete(job.id)
+            return JSONResponse({"detail": "ที่เก็บเสียงไม่พร้อม",
+                                 "storage": storage.status(cfg["audio_dir"]).to_dict()}, status_code=409)
+        except OSError as e:
+            db.delete(job.id)
+            return JSONResponse({"detail": f"บันทึกไฟล์ไม่สำเร็จ: {e}"}, status_code=507)
+        except BaseException:
+            db.delete(job.id)
+            raise
+        worker.wake()
+        return job_to_dict(job, db)
+
     @r.post("/jobs")
     async def create_job(file: UploadFile = File(...), title: str | None = Form(None),
                          type: str = Form("lecture"), course: str | None = Form(None),
@@ -50,26 +75,9 @@ def make_router(db: DB, worker: Worker) -> APIRouter:
         try:
             with tmp:
                 while chunk := await file.read(1024 * 1024):
-                    tmp.write(chunk)
-            _, duration = core.probe_audio(tmp.name)
-            if not duration or duration <= 0:
-                return JSONResponse({"detail": "อ่านไฟล์เสียงไม่ได้"}, status_code=422)
-            cfg = config.load()
-            job = db.create_job(title=title or Path(orig).stem, type=type, course=course or None,
-                                lang=lang or cfg["default_lang"], audio_path=None,
-                                status="queued", duration=duration)
-            try:
-                dst = storage.import_file(Path(tmp.name), cfg["audio_dir"], job.id)
-            except storage.StorageUnavailable:
-                db.delete(job.id)
-                return JSONResponse({"detail": "ที่เก็บเสียงไม่พร้อม",
-                                     "storage": storage.status(cfg["audio_dir"]).to_dict()}, status_code=409)
-            except OSError as e:
-                db.delete(job.id)
-                return JSONResponse({"detail": f"บันทึกไฟล์ไม่สำเร็จ: {e}"}, status_code=507)
-            job = db.update(job.id, audio_path=str(dst))
-            worker.wake()
-            return job_to_dict(job, db)
+                    await run_in_threadpool(tmp.write, chunk)
+            return await run_in_threadpool(
+                _import, tmp.name, title or Path(orig).stem, type, course or None, lang)
         finally:
             _unlink(tmp.name)
 
@@ -121,7 +129,10 @@ def make_router(db: DB, worker: Worker) -> APIRouter:
         if data is None:
             if not storage.is_reachable(job.audio_path):
                 raise HTTPException(404, "ไม่พบไฟล์เสียง")
-            data = peaks.compute(job.audio_path, n=600)
+            try:
+                data = peaks.compute(job.audio_path, n=600)
+            except RuntimeError as e:
+                raise HTTPException(422, f"อ่านคลื่นเสียงไม่ได้: {e}")
             db.set_peaks(job_id, data)
         return {"peaks": data, "duration": job.duration}
 
