@@ -1,47 +1,22 @@
-"""Authenticated write routes of the sync API: client-id creates, resumable uploads, pack, ink."""
+"""Authenticated write routes of the sync API: client-id creates, pack, ink."""
 from __future__ import annotations
 
 import hashlib
-import os
-import re
-from contextlib import ExitStack
 import tempfile
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
-from .. import events, importers
+from .. import events
 from ..importers import _unlink
-from ..api_courses import _check, course_dict
+from ..api_courses import _check
 from ..api_docs import MAX_BYTES as MAX_PDF
-from ..api_jobs import check_lang, check_type, job_to_dict
-from . import feed, uploads
-
-AUDIO_EXTS = {"m4a", "mp3", "wav", "aac", "webm", "ogg", "opus", "flac", "mp4", "caf", "aiff"}
+from . import feed
+from .common import doc_name, hexid, ok, parse_ts, store_pdf, too_big
 
 MAX_INK = 5 * 1024 * 1024
-MAX_PINS = 500
-_ID = re.compile(r"[0-9a-f]{12}")
-
-
-def hexid(v, what: str = "id") -> str:
-    if not isinstance(v, str) or not _ID.fullmatch(v):
-        raise HTTPException(422, f"{what} ไม่ถูกต้อง")
-    return v
-
-
-def parse_ts(v) -> datetime:
-    try:
-        dt = datetime.fromisoformat(str(v).strip())
-        return dt.astimezone()
-    except (ValueError, OverflowError, OSError):
-        raise HTTPException(422, "เวลาไม่ถูกต้อง") from None  # naive -> local
-
-
-def _too_big(msg="ข้อมูลใหญ่เกินไป"):
-    return JSONResponse({"detail": msg}, status_code=413)
 
 
 async def read_capped(request: Request, cap: int):
@@ -55,29 +30,8 @@ async def read_capped(request: Request, cap: int):
     return bytes(buf)
 
 
-def _pins(raw) -> list[dict]:
-    if raw is None:
-        return []
-    if not isinstance(raw, list) or len(raw) > MAX_PINS:
-        raise HTTPException(422, "pins ไม่ถูกต้อง")
-    out = []
-    for p in raw:
-        try:
-            t, label = float(p["t"]), p.get("label", "")
-        except (TypeError, KeyError, ValueError, AttributeError):
-            raise HTTPException(422, "pins ไม่ถูกต้อง") from None
-        if not isinstance(label, str) or len(label) > 200 or t != t or t in (float("inf"), float("-inf")):
-            raise HTTPException(422, "pins ไม่ถูกต้อง")
-        out.append({"t": t, "label": label})
-    return out
-
-
 def make_router(db, catalog, worker, require) -> APIRouter:
     r = APIRouter(prefix="/sync/v1")
-
-    def ok(code: int, body: dict):
-        events.bump()
-        return JSONResponse(body, status_code=code)
 
     # ---- courses
     @r.post("/courses")
@@ -85,7 +39,7 @@ def make_router(db, catalog, worker, require) -> APIRouter:
         cid = hexid(body.get("id"))
         existing = catalog.course(cid)
         if existing:
-            return course_dict(existing, catalog.counts())
+            return feed.course_out(existing)
         name = _check(body.get("name"), body.get("color"), need_name=True)
         clash = catalog.course_by_name(name)
         if clash:
@@ -95,10 +49,10 @@ def make_router(db, catalog, worker, require) -> APIRouter:
         except ValueError:
             again = catalog.course(cid)
             if again:
-                return course_dict(again, catalog.counts())
+                return feed.course_out(again)
             clash = catalog.course_by_name(name)
             return JSONResponse({"detail": "ชื่อวิชานี้มีอยู่แล้ว", "id": clash.id if clash else None}, status_code=409)
-        return ok(201, course_dict(c, catalog.counts()))
+        return ok(201, feed.course_out(c))
 
     # ---- documents
     @r.post("/courses/{course_id}/documents")
@@ -111,8 +65,7 @@ def make_router(db, catalog, worker, require) -> APIRouter:
         if catalog.course(course_id) is None:
             raise HTTPException(404, "ไม่พบวิชานี้")
         orig = file.filename or "slides.pdf"
-        name = " ".join(((title or "").strip() or os.path.splitext(os.path.basename(orig))[0]).split())
-        name = (name or "slides")[:200].strip()
+        name = doc_name(title, orig)
         tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
         h, size = hashlib.sha256(), 0
         try:
@@ -120,18 +73,13 @@ def make_router(db, catalog, worker, require) -> APIRouter:
                 while chunk := await file.read(1024 * 1024):
                     size += len(chunk)
                     if size > MAX_PDF:
-                        return _too_big("ไฟล์ใหญ่เกินไป (สูงสุด 200 MB)")
+                        return too_big("ไฟล์ใหญ่เกินไป (สูงสุด 200 MB)")
                     h.update(chunk)
                     await run_in_threadpool(tmp.write, chunk)
-            doc, dup = await run_in_threadpool(importers.store_document, catalog, tmp.name, course_id, name,
-                                               os.path.basename(orig), h.hexdigest(), size, did)
+            return await run_in_threadpool(store_pdf, catalog, tmp.name, course_id, name, orig, h.hexdigest(),
+                                           size, did)
         finally:
             _unlink(tmp.name)
-        if dup and doc.id == did:
-            return feed.doc_dict(catalog, doc)
-        if dup:
-            return {**feed.doc_dict(catalog, doc), "duplicate": True}
-        return ok(201, feed.doc_dict(catalog, doc))
 
     @r.post("/documents/{doc_id}/pack")
     def pack(doc_id: str):
@@ -145,65 +93,6 @@ def make_router(db, catalog, worker, require) -> APIRouter:
         if worker is not None:
             worker.wake()
         return feed.doc_dict(catalog, d)
-
-    # ---- resumable uploads
-    @r.get("/uploads/{upload_id}")
-    def upload_status(upload_id: str):
-        return {"offset": uploads.offset(hexid(upload_id, "upload_id"))}
-
-    @r.put("/uploads/{upload_id}")
-    async def upload_chunk(upload_id: str, request: Request, offset: int = 0):
-        hexid(upload_id, "upload_id")
-        data = await read_capped(request, uploads.MAX_CHUNK)
-        if data is None:
-            return _too_big("chunk ใหญ่เกิน 8 MB")
-        try:
-            new = await run_in_threadpool(uploads.append, upload_id, offset, data)
-        except uploads.OffsetMismatch as e:
-            return JSONResponse({"offset": e.offset}, status_code=409)
-        except uploads.TooLarge:
-            return _too_big("ไฟล์ใหญ่เกิน 2 GB")
-        return {"offset": new}
-
-    @r.post("/uploads/{upload_id}/finish")
-    async def finish(upload_id: str, body: dict):
-        hexid(upload_id, "upload_id")
-        if body.get("kind") != "job":
-            raise HTTPException(422, "kind ไม่ถูกต้อง")
-        jid, course_id = hexid(body.get("id")), hexid(body.get("course_id"), "course_id")
-        typ, lang = body.get("type") or "lecture", body.get("lang")
-        check_type(typ)
-        check_lang(lang)
-        pins = _pins(body.get("pins"))
-        ext = str(body.get("ext") or "m4a").lower().lstrip(".")
-        if ext not in AUDIO_EXTS:
-            raise HTTPException(422, "ext ไม่ถูกต้อง")
-        created = None
-        if body.get("recorded_at"):
-            created = parse_ts(body["recorded_at"]).replace(tzinfo=None).isoformat(timespec="microseconds")
-        title = " ".join(str(body.get("title") or "").split())[:200] or "Recording"
-
-        def run():
-            with ExitStack() as st:
-                for lk in sorted((uploads.upload_lock(upload_id), uploads.lock_for("j" + jid)), key=id):
-                    st.enter_context(lk)
-                existing = db.get(jid)
-                if existing:
-                    uploads.discard(upload_id)
-                    return JSONResponse(feed.scrub(job_to_dict(existing, db)))
-                if catalog.course(course_id) is None:
-                    raise HTTPException(404, "ไม่พบวิชานี้")
-                part = uploads.part_path(upload_id)
-                if not part.is_file():
-                    raise HTTPException(404, "ไม่พบไฟล์ที่อัปโหลด")
-                job = importers.import_audio(db, catalog, worker, str(part), title, typ, None, lang,
-                                             bool(body.get("use_local")), course_id, jid, created, pins, ext)
-                if isinstance(job, JSONResponse):
-                    return job
-                uploads.discard(upload_id)
-                return ok(201, feed.scrub(job_to_dict(job, db)))
-
-        return await run_in_threadpool(run)
 
     # ---- ink
     def _need_doc(doc_id: str):
@@ -237,12 +126,14 @@ def make_router(db, catalog, worker, require) -> APIRouter:
         if not x_updated_at:
             raise HTTPException(422, "ต้องมี X-Updated-At")
         incoming = parse_ts(x_updated_at)
+        if incoming > datetime.now().astimezone() + timedelta(days=1):
+            raise HTTPException(422, "X-Updated-At อยู่ในอนาคตเกินไป")
         doc = _need_doc(doc_id)
         if page < 1 or page > doc.pages:
             raise HTTPException(422, "หน้าไม่ถูกต้อง")
         data = await read_capped(request, MAX_INK)
         if data is None:
-            return _too_big("ink ใหญ่เกิน 5 MB")
+            return too_big("ink ใหญ่เกิน 5 MB")
 
         def write():
             with db.lock:

@@ -147,3 +147,37 @@ def test_cli_exit_code_on_error(env, capsys):
     paired(env)
     assert C.main(["--state", str(sp), "pdf", "ffffffffffff", str(sp) + ".x"]) == 1
     assert "404" in capsys.readouterr().err
+
+
+def test_whole_file_audio_upload_default(env, tmp_path):
+    st = paired(env)
+    course = C.mkcourse(st, "Geo")["id"]
+    f = tmp_path / "rec.m4a"
+    f.write_bytes(b"q" * 5000)
+    job = C.upload_audio(st, f, course, upload_id="abcdef012346")
+    assert job["course_id"] == course
+
+
+def test_resumable_pdf_upload(env, tmp_path):
+    st = paired(env)
+    course = C.mkcourse(st, "Art")["id"]
+    src = tmp_path / "s.pdf"
+    src.write_bytes(b"%PDF-1.4 resumable" * 50)
+    doc = C.pdf_upload(st, src, course, resumable=True, chunk=100)
+    out = tmp_path / "o.pdf"
+    C.download(st, f"/documents/{doc['id']}/file", out)
+    assert out.read_bytes() == src.read_bytes()
+
+
+def test_changes_all_restarts_on_epoch_change_and_reset(env):
+    st = paired(env)
+    C.mkcourse(st, "One")
+    items, cur = C.changes_all(st, 0)
+    assert st["epoch"] and cur > 0
+    # server reset: client cursor beyond latest -> refetch from 0
+    items2, cur2 = C.changes_all(st, cur + 1000)
+    assert cur2 == cur and any(i["entity"] == "course" for i in items2)
+    # epoch changed -> restart from 0 even with a valid cursor
+    st["epoch"] = "deadbeef"
+    items3, cur3 = C.changes_all(st, cur)
+    assert any(i["entity"] == "course" for i in items3) and st["epoch"] != "deadbeef"

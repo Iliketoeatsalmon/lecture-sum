@@ -8,11 +8,32 @@ from pathlib import Path
 
 from .. import paths
 
-MAX_CHUNK = 8 * 1024 * 1024
 MAX_TOTAL = 2 * 1024 * 1024 * 1024
 
 _locks: dict[str, threading.Lock] = {}
 _guard = threading.Lock()
+_busy: set[str] = set()
+
+
+def acquire(upload_id: str) -> bool:
+    """Mark the upload busy (one writer/finisher at a time). False when already busy."""
+    with _guard:
+        if upload_id in _busy:
+            return False
+        _busy.add(upload_id)
+        return True
+
+
+def release(upload_id: str) -> None:
+    with _guard:
+        _busy.discard(upload_id)
+
+
+def open_part(upload_id: str):
+    """Unbuffered append handle: every write reaches the file, so a dropped client keeps its bytes."""
+    p = part_path(upload_id)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    return open(p, "ab", buffering=0)
 
 
 def upload_lock(upload_id: str) -> threading.Lock:

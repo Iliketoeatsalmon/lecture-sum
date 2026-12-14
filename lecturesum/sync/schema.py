@@ -1,6 +1,8 @@
 """Sync schema: change log (seq cursor) fed by SQLite triggers, plus ink/devices/pair_codes."""
 from __future__ import annotations
 
+import secrets
+
 TABLES = """
 CREATE TABLE IF NOT EXISTS changes (
     seq INTEGER PRIMARY KEY AUTOINCREMENT, entity TEXT NOT NULL, entity_id TEXT NOT NULL,
@@ -51,6 +53,7 @@ def _backfill(db) -> None:
     """One-time: log existing rows as upserts so a fresh device sees pre-sync data. Caller holds db.lock."""
     c = db.conn
     c.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+    c.execute("INSERT OR IGNORE INTO meta (key, value) VALUES ('sync_epoch', ?)", (secrets.token_hex(8),))
     if c.execute("SELECT 1 FROM meta WHERE key = 'sync_backfilled'").fetchone():
         return
     for entity, table, expr in _BACKFILL:
@@ -66,6 +69,8 @@ def install(db) -> None:
         db.conn.execute("DROP TRIGGER IF EXISTS sync_pins_delete")
         for t in _triggers():
             db.conn.execute(t)
+        db.conn.execute("CREATE TRIGGER IF NOT EXISTS sync_documents_ink_cleanup AFTER DELETE ON documents "
+                        "BEGIN DELETE FROM ink WHERE doc_id = OLD.id; END;")
         _backfill(db)
         db.conn.commit()
 
@@ -73,3 +78,14 @@ def install(db) -> None:
 def latest_seq(db) -> int:
     with db.lock:
         return db.conn.execute("SELECT COALESCE(MAX(seq), 0) FROM changes").fetchone()[0]
+
+
+def epoch(db) -> str:
+    with db.lock:
+        r = db.conn.execute("SELECT value FROM meta WHERE key = 'sync_epoch'").fetchone()
+    return r[0] if r else ""
+
+
+def min_seq(db) -> int:
+    with db.lock:
+        return db.conn.execute("SELECT COALESCE(MIN(seq), 0) FROM changes").fetchone()[0]

@@ -67,10 +67,18 @@ def changes(st, since=0, wait=0.0, limit=500) -> dict:
 
 
 def changes_all(st, since=None) -> tuple:
+    """Fetch every page. On epoch change or server `reset` the local mirror is stale: restart from 0
+    (the returned items then replace the whole local copy)."""
     cur = st.get("cursor", 0) if since is None else since
     items = []
     while True:
         d = changes(st, cur)
+        ep = d.get("epoch")
+        if d.get("reset") or (ep and st.get("epoch") and ep != st["epoch"]):
+            st["epoch"] = ep or st.get("epoch")
+            cur, items = 0, []
+            continue
+        st["epoch"] = ep or st.get("epoch")
         items += d["items"]
         cur = d.get("cursor", cur)
         if not d.get("more"):
@@ -81,36 +89,50 @@ def mkcourse(st, name: str) -> dict:
     return jreq(st, "POST", "/courses", json_body={"id": hexid(), "name": name})
 
 
-def upload_audio(st, path, course, title=None, typ="lecture", lang="auto", chunk=8 << 20,
-                 upload_id=None, job_id=None, pins=None, log=None, stop_after=None) -> dict:
-    """Resumable upload. `stop_after` (chunks) is a test hook to simulate an interrupted run."""
+def put_all(st, path, upload_id, chunk=None, log=None, stop_after=None) -> int:
+    """Resume via GET offset, then PUT the rest (the whole remainder in one request unless `chunk`).
+    `stop_after` (requests) is a test hook to simulate an interrupted run. Returns the final offset."""
     path = Path(path)
-    upload_id = upload_id or hexid()
     size = path.stat().st_size
     off = jreq(st, "GET", f"/uploads/{upload_id}")["offset"]
     sent = 0
-    with open(path, "rb") as f:
-        while off < size:
-            if stop_after is not None and sent >= stop_after:
-                return {"upload_id": upload_id, "offset": off}
+    while off < size:
+        if stop_after is not None and sent >= stop_after:
+            return off
+        with open(path, "rb") as f:
             f.seek(off)
-            data = f.read(min(chunk, size - off))
-            for attempt in range(3):
-                try:
-                    status, _, body = H.call(st, "PUT", f"{P}/uploads/{upload_id}?offset={off}", body=data,
-                                             headers={"Content-Type": "application/octet-stream"})
-                    break
-                except ConnectionError:
-                    if attempt == 2:
-                        raise
-            if status == 409:
-                off = json.loads(body)["offset"]
-                continue
-            H.check(status, body)
+            data = f.read(size - off if not chunk else min(chunk, size - off))
+        for attempt in range(3):
+            try:
+                status, _, body = H.call(st, "PUT", f"{P}/uploads/{upload_id}?offset={off}", body=data,
+                                         headers={"Content-Type": "application/octet-stream"})
+                break
+            except ConnectionError:
+                if attempt == 2:
+                    raise
+                off = jreq(st, "GET", f"/uploads/{upload_id}")["offset"]
+                data = None
+                break
+        if data is None:
+            continue
+        if status == 409:
             off = json.loads(body)["offset"]
-            sent += 1
-            if log:
-                log(f"uploaded {off}/{size}")
+            continue
+        H.check(status, body)
+        off = json.loads(body)["offset"]
+        sent += 1
+        if log:
+            log(f"uploaded {off}/{size}")
+    return off
+
+
+def upload_audio(st, path, course, title=None, typ="lecture", lang="auto", chunk=None,
+                 upload_id=None, job_id=None, pins=None, log=None, stop_after=None) -> dict:
+    path = Path(path)
+    upload_id = upload_id or hexid()
+    off = put_all(st, path, upload_id, chunk, log, stop_after)
+    if off < path.stat().st_size:
+        return {"upload_id": upload_id, "offset": off}
     ext = path.suffix.lstrip(".").lower() or "m4a"
     fin = {"kind": "job", "id": job_id or hexid(), "course_id": course, "title": title or path.stem,
            "type": typ, "lang": lang, "ext": ext, "pins": pins or [],
@@ -136,8 +158,15 @@ def watch(st, job_id, timeout=900, log=print) -> dict:
     raise TimeoutError(f"job {job_id} not finished in {timeout}s")
 
 
-def pdf_upload(st, path, course, doc_id=None) -> dict:
-    path, b = Path(path), uuid.uuid4().hex
+def pdf_upload(st, path, course, doc_id=None, resumable=False, upload_id=None, chunk=None) -> dict:
+    path = Path(path)
+    if resumable:
+        upload_id = upload_id or hexid()
+        put_all(st, path, upload_id, chunk)
+        return jreq(st, "POST", f"/uploads/{upload_id}/finish",
+                    json_body={"kind": "document", "id": doc_id or hexid(), "course_id": course,
+                               "title": path.stem})
+    b = uuid.uuid4().hex
     mime = mimetypes.guess_type(path.name)[0] or "application/pdf"
     body = (f'--{b}\r\nContent-Disposition: form-data; name="id"\r\n\r\n{doc_id or hexid()}\r\n'
             f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="{path.name}"\r\n'
@@ -183,9 +212,10 @@ def build_parser():
     cmd("mkcourse", "create a course", ("name", {}))
     cmd("upload-audio", "resumable audio upload then create job", ("file", {}), ("--course", {"required": True}),
         ("--title", {}), ("--type", {"default": "lecture"}), ("--lang", {"default": "auto"}),
-        ("--chunk-mb", {"type": float, "default": 8}), ("--upload-id", {}))
+        ("--chunk-mb", {"type": float, "default": 0}), ("--upload-id", {}))
     cmd("watch", "long-poll until the job is done/error", ("job_id", {}), ("--timeout", {"type": float, "default": 900}))
-    cmd("pdf-upload", "upload a PDF to a course", ("file", {}), ("--course", {"required": True}))
+    cmd("pdf-upload", "upload a PDF to a course", ("file", {}), ("--course", {"required": True}),
+        ("--resumable", {"action": "store_true"}), ("--upload-id", {}))
     cmd("pdf", "download a document's PDF", ("doc_id", {}), ("out", {}))
     cmd("pack", "request a study pack", ("doc_id", {}))
     cmd("ink-put", "upload ink for a page", ("doc_id", {}), ("page", {"type": int}), ("file", {}),
@@ -219,6 +249,9 @@ def run(a) -> int:
                 dump(it)
         else:
             d = changes(st, a.since if a.since is not None else st.get("cursor", 0), a.wait)
+            st["epoch"] = d.get("epoch") or st.get("epoch")
+            if d.get("reset"):
+                st["cursor"] = 0  # stale mirror: next `changes --all` refetches everything
             for it in d["items"]:
                 dump(it)
     elif c == "courses":
@@ -226,12 +259,12 @@ def run(a) -> int:
     elif c == "mkcourse":
         dump(mkcourse(st, a.name))
     elif c == "upload-audio":
-        dump(upload_audio(st, a.file, a.course, a.title, a.type, a.lang, int(a.chunk_mb * (1 << 20)),
+        dump(upload_audio(st, a.file, a.course, a.title, a.type, a.lang, int(a.chunk_mb * (1 << 20)) or None,
                           a.upload_id, log=lambda m: print(m, file=sys.stderr)))
     elif c == "watch":
         dump(watch(st, a.job_id, a.timeout, log=lambda m: print(m, file=sys.stderr)))
     elif c == "pdf-upload":
-        dump(pdf_upload(st, a.file, a.course))
+        dump(pdf_upload(st, a.file, a.course, resumable=a.resumable, upload_id=a.upload_id))
     elif c == "pdf":
         download(st, f"/documents/{a.doc_id}/file", a.out)
     elif c == "pack":

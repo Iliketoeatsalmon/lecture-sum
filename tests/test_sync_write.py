@@ -114,9 +114,7 @@ def test_finish_validation(env):
 
 def test_size_limits(env, monkeypatch):
     c, db, cat = env
-    monkeypatch.setattr(uploads, "MAX_CHUNK", 10)
     u = f"/sync/v1/uploads/{ID2}"
-    assert c.put(u + "?offset=0", content=b"x" * 11).status_code == 413
     monkeypatch.setattr(uploads, "MAX_TOTAL", 12)
     assert c.put(u + "?offset=0", content=b"x" * 10).status_code == 200
     assert c.put(u + "?offset=10", content=b"x" * 3).status_code == 413
@@ -190,7 +188,7 @@ def test_concurrent_creates(env):
     c.put(f"/sync/v1/uploads/{ID2}?offset=0", content=b"A")
     body = {"kind": "job", "id": ID, "course_id": ID, "title": "t"}
     rs = _race(lambda: c.post(f"/sync/v1/uploads/{ID2}/finish", json=body).status_code)
-    assert set(rs) <= {200, 201} and rs.count(201) == 1 and len(db.list()) == 1
+    assert set(rs) <= {200, 201, 409} and rs.count(201) == 1 and len(db.list()) == 1
 
 
 def test_finish_ext_and_recorded_at(env):

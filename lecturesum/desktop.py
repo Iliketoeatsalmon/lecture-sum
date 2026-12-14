@@ -153,12 +153,15 @@ def run() -> int:
             time.sleep(0.2)
 
         sync = app.state.sync
-        try:
-            from . import config
-            if config.load().get("sync_enabled"):
-                sync.start()
-        except Exception:
-            log.exception("sync start failed")
+
+        def _start_sync():  # off the UI path: bind wait + host discovery + zeroconf can take seconds
+            try:
+                from . import config
+                if config.load().get("sync_enabled"):
+                    sync.start()
+            except Exception:
+                log.exception("sync start failed")
+        threading.Thread(target=_start_sync, daemon=True, name="sync-start").start()
 
         api = Api(port)
         kwargs = dict(width=1280, height=820, min_size=(900, 620), background_color="#0d0b16",

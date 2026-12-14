@@ -1,6 +1,7 @@
 """Dev server: real DB under LECTURE_SUM_HOME, worker started, web UI mounted."""
 import argparse
 import signal
+import threading
 from pathlib import Path
 
 import uvicorn
@@ -33,7 +34,7 @@ def main() -> None:
     signal.signal(signal.SIGTERM, stop)
     try:
         if config.load().get("sync_enabled"):
-            app.state.sync.start()
+            threading.Thread(target=app.state.sync.start, daemon=True, name="sync-start").start()
         server.run()
     finally:
         app.state.sync.stop()

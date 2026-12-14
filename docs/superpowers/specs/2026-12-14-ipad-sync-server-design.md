@@ -41,6 +41,15 @@ iPad ──TLS──────► sync server 0.0.0.0:47820         (เปิ
 - **cursor = `seq`:** ไม่พึ่งเวลา จึงไม่มีปัญหา timezone
 - **`GET /sync/v1/changes?since=<seq>&limit=500`:** คืน `{cursor, more, items:[{entity, id, op, data}]}` โดย `data` เป็นสถานะล่าสุดของ entity นั้น ถ้ามีการแก้ entity เดียวหลายครั้ง ส่งครั้งเดียวด้วยสถานะล่าสุด
   - jobs ไม่รวม segments ใช้ `segment_count` แทน ส่วน documents ไม่รวม `pack_md`
+- **epoch / reset / server_time:** `meta.sync_epoch` เป็นค่าสุ่มที่สร้างครั้งเดียวต่อฐานข้อมูล `/hello` และทุก response ของ `/changes` ส่ง `epoch` และ `server_time` (ISO มี timezone offset) กลับมา ถ้า `since` มากกว่า seq ล่าสุด (หรือเก่ากว่า log ที่เก็บไว้) server ตอบ `{reset:true, cursor:0, more:true, items:[]}` iPad ต้องล้างสำเนาในเครื่องแล้วดึงใหม่ตั้งแต่ 0 และถ้า `epoch` ต่างจากที่จำไว้ให้ทำแบบเดียวกัน
+- **ข้อควรรู้สำหรับ iPad:**
+  - ลายมือ: ห้ามใช้ DELETE เพื่อ "ลบ" ให้ PUT drawing ว่างแทน (เพื่อให้ last-writer-wins ทำงานข้ามเครื่อง)
+  - id remap: course ชื่อซ้ำ → 409 `{id}` ของที่มีอยู่ ให้ iPad เปลี่ยนไปใช้ id นั้น; document ซ้ำ sha ในวิชาเดียวกัน → `duplicate:true` พร้อม id ของที่มีอยู่ (ต่างจากที่ส่ง)
+  - ต้องสร้าง course ก่อนเสมอ แล้วจึงส่ง document/job ของวิชานั้น
+  - feed ของ ink ใช้ id `<doc_id>:<page>` ให้แยกที่ `:` ตัวสุดท้าย
+  - ลูกของ course ที่ archive ยังเป็น live ใน feed ให้ iPad กรองเองฝั่ง client
+  - payload ของ sync ไม่มีฟิลด์ที่เก่าง่าย (`course_name` ของ document, `lecture_count`/`document_count` ของ course) ให้คำนวณจาก `course_id` เอง
+  - ลบ document จะลบ ink ของมันด้วย (tombstone ทั้งสองแบบใน feed); `X-Updated-At` ที่เกิน server time เกิน 1 วัน → 422
 - **long-poll:** `GET /sync/v1/changes?since=N&wait=25` ถ้ายังไม่มีอะไรใหม่ server รอได้สูงสุด 25 วินาที หรือจนกว่าจะมีการเปลี่ยนแปลง (ใช้ `events` เดิม) ทำให้ iPad เห็นสถานะ "กำลังถอดเสียง 45%" แบบเกือบเรียลไทม์โดยไม่ต้องมี push
 - **ดึงรายละเอียด:**
   - `GET /sync/v1/jobs/{id}`: รวม segments, summary_md, pins
@@ -50,8 +59,7 @@ iPad ──TLS──────► sync server 0.0.0.0:47820         (เปิ
 - **ส่งจาก iPad:** ทุก create รับ `id` ที่ iPad สร้างเอง (12-hex) เพื่อให้ retry ได้โดยไม่สร้างซ้ำ ถ้า id มีอยู่แล้วและเป็นของเดียวกัน → 200 คืนของเดิม
   - `POST /sync/v1/courses {id, name, color}`
   - `POST /sync/v1/courses/{id}/documents` (multipart + `id`)
-  - `POST /sync/v1/jobs` (multipart เสียง + `id, course_id, title, type, lang, recorded_at, pins[]`) → เข้าคิวถอดเสียงเดิม
-  - **อัปโหลดเสียงยาวแบบต่อได้:** `PUT /sync/v1/uploads/{upload_id}?offset=N` ทีละ 8 MB แล้วตามด้วย `POST /sync/v1/uploads/{upload_id}/finish {kind:"job", meta…}` ทำให้เสียง 4 ชม. (~200 MB) ส่งต่อได้ถ้าเน็ตหลุดกลางทาง
+  - **อัปโหลดไฟล์ใหญ่แบบต่อได้ (job เสียง และ PDF ใหญ่):** `PUT /sync/v1/uploads/{upload_id}?offset=N` ส่ง body ทั้งก้อน (สตรีมลงไฟล์ `.part` ตรงๆ ไม่มีเพดานต่อ request เพดานรวม 2 GB → 413) เหมาะกับ iOS background URLSession ถ้าหลุดกลางทาง byte ที่เขียนแล้วยังอยู่ ให้ `GET /sync/v1/uploads/{id}` ดู offset แล้วส่งต่อ ถ้า offset ไม่ตรง → 409 `{offset}` ถ้ามีคำขอเขียน/finish ของ upload เดียวกันอยู่ → 409 `{detail:"busy", offset}` จากนั้น `POST /sync/v1/uploads/{id}/finish` ด้วย `{kind:"job", id, course_id, title, type, lang, recorded_at, ext, pins[]}` (เข้าคิวถอดเสียงเดิม) หรือ `{kind:"document", id, course_id, title?}` (นำเข้า PDF ด้วยตัวตรวจ/กฎซ้ำเดียวกับ multipart) ทำให้เสียง 4 ชม. (~200 MB) ส่งต่อได้ถ้าเน็ตหลุด
   - `POST /sync/v1/documents/{id}/pack`: สั่งสรุป
 - **ลายมือ (เตรียมไว้ให้ข้อ 3–4):**
   - ตาราง `ink(doc_id, page, data BLOB, updated_at, device_id, PRIMARY KEY(doc_id, page))`

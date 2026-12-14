@@ -93,6 +93,16 @@ class DB:
         with self._lock:
             return self._get(job_id)
 
+    def list_by_ids(self, ids) -> list[Job]:
+        """Jobs without parsing segments (segment_count only), for feed pages."""
+        ids = list(ids)
+        if not ids:
+            return []
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT {_LIST_COLS} FROM jobs WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()
+        return [self._to_job(r) for r in rows]
+
     def list(self, *, type=None, course=None, course_id=None, limit=50) -> list[Job]:
         where, args = [], []
         if type is not None:

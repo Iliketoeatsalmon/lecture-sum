@@ -9,7 +9,6 @@ from fastapi.responses import FileResponse
 from pathlib import Path
 
 from .. import events, storage
-from ..api_courses import course_dict
 from ..api_jobs import job_to_dict
 from . import feed
 from .schema import latest_seq
@@ -24,7 +23,7 @@ def make_router(db, catalog) -> APIRouter:
         v0, s0 = events.version(), latest_seq(db)
         out = await asyncio.to_thread(feed.changes, db, catalog, since, limit)
         end = time.monotonic() + wait
-        while not out["items"] and time.monotonic() < end:
+        while not out["items"] and not out["reset"] and time.monotonic() < end:
             await asyncio.sleep(0.25)
             if events.version() != v0 or latest_seq(db) != s0:
                 v0, s0 = events.version(), latest_seq(db)
@@ -33,8 +32,7 @@ def make_router(db, catalog) -> APIRouter:
 
     @r.get("/courses")
     def courses():
-        counts = catalog.counts()
-        return [course_dict(c, counts) for c in catalog.courses(include_archived=True)]
+        return [feed.course_out(c) for c in catalog.courses(include_archived=True)]
 
     @r.get("/jobs/{job_id}")
     def job(job_id: str):
