@@ -30,11 +30,12 @@ class Job:
     created_at: str; language: str | None; segments: list | None; summary_md: str | None
     note_path: str | None; transcript_note_path: str | None; mime: str | None
     segment_count: int = 0
+    course_id: str | None = None
 
 
 _JOB_FIELDS = {f.name for f in fields(Job)} - {"segment_count"}
 _LIST_COLS = ("id, title, type, course, lang, status, progress, error, audio_path, duration, created_at,"
-              " language, NULL AS segments, summary_md, note_path, transcript_note_path, mime,"
+              " language, NULL AS segments, summary_md, note_path, transcript_note_path, mime, course_id,"
               " COALESCE(json_array_length(segments), 0) AS segment_count")
 
 
@@ -45,7 +46,17 @@ class DB:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.executescript(SCHEMA)
+        if "course_id" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(jobs)")}:
+            self._conn.execute("ALTER TABLE jobs ADD COLUMN course_id TEXT")
         self._conn.commit()
+
+    @property
+    def conn(self) -> sqlite3.Connection:
+        return self._conn
+
+    @property
+    def lock(self) -> threading.Lock:
+        return self._lock
 
     @staticmethod
     def _to_job(row: sqlite3.Row) -> Job:
@@ -59,16 +70,17 @@ class DB:
         row = self._conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
         return self._to_job(row) if row else None
 
-    def create_job(self, *, title, type, course, lang, audio_path, status="queued", duration=0.0, mime=None) -> Job:
+    def create_job(self, *, title, type, course, lang, audio_path, status="queued", duration=0.0, mime=None,
+                   course_id=None) -> Job:
         if status not in STATUSES:
             raise ValueError(f"bad status: {status}")
         job_id = uuid.uuid4().hex[:12]
         created = datetime.now().isoformat(timespec="microseconds")
         with self._lock:
             self._conn.execute(
-                "INSERT INTO jobs (id, title, type, course, lang, status, audio_path, duration, mime, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (job_id, title, type, course, lang, status, audio_path, duration, mime, created),
+                "INSERT INTO jobs (id, title, type, course, lang, status, audio_path, duration, mime, created_at, course_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (job_id, title, type, course, lang, status, audio_path, duration, mime, created, course_id),
             )
             self._conn.commit()
             return self._get(job_id)
@@ -77,12 +89,14 @@ class DB:
         with self._lock:
             return self._get(job_id)
 
-    def list(self, *, type=None, course=None, limit=50) -> list[Job]:
+    def list(self, *, type=None, course=None, course_id=None, limit=50) -> list[Job]:
         where, args = [], []
         if type is not None:
             where.append("type = ?"); args.append(type)
         if course is not None:
             where.append("course = ?"); args.append(course)
+        if course_id is not None:
+            where.append("course_id = ?"); args.append(course_id)
         sql = f"SELECT {_LIST_COLS} FROM jobs"
         if where:
             sql += " WHERE " + " AND ".join(where)

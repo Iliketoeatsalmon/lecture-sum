@@ -60,8 +60,10 @@ export function jobRow(job) {
   return row;
 }
 
-function openSheet(file, state) {
-  const courses = ((state.settings && state.settings.courses) || []).map((c) => c.name);
+// preset = {course_id, course_name}: course locked (changeable via link), sent as course_id.
+export function openSheet(file, state, preset = null) {
+  let pre = preset ? { ...preset } : null;
+  const courses = (state.courses || []).map((c) => c.name);
   const names = [...new Set([...courses, ...(state.suggest || [])])];
   const base = file.name.replace(/\.[^.]+$/, '');
   const sc = document.createElement('div');
@@ -69,7 +71,7 @@ function openSheet(file, state) {
   sc.innerHTML = `<form class="sheet">
     <h3>นำเข้าไฟล์เสียง</h3>
     <label>ประเภท<select name="type"><option value="lecture">เลคเชอร์</option><option value="meeting">ประชุม</option><option value="memo">Voice memo</option></select></label>
-    <label>วิชา<input name="course" list="ls-courses" autocomplete="off"><datalist id="ls-courses">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist></label>
+    <div id="cslot"></div>
     <label>ชื่อ<input name="title" required></label>
     <label>ภาษา<select name="lang"><option value="auto">ตรวจเอง</option><option value="en">English</option><option value="th">ไทย</option></select></label>
     <div class="prog" hidden><i style="width:0"></i></div>
@@ -77,6 +79,14 @@ function openSheet(file, state) {
     <div class="acts"><button type="button" class="btn" data-x>ยกเลิก</button><button class="btn cta">นำเข้า</button></div></form>`;
   document.body.appendChild(sc);
   const f = sc.querySelector('form');
+  const cslot = sc.querySelector('#cslot');
+  const paintCourse = () => {
+    cslot.innerHTML = pre ? `<div class="lockc">วิชา: <b>${esc(pre.course_name)}</b> <button type="button" class="lk">เปลี่ยนวิชา</button></div>`
+      : `<label>วิชา<input name="course" list="ls-courses" autocomplete="off"><datalist id="ls-courses">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist></label>`;
+    const lk = cslot.querySelector('.lk');
+    if (lk) lk.onclick = () => { pre = null; paintCourse(); };
+  };
+  paintCourse();
   f.title.value = base;
   f.lang.value = (state.settings && state.settings.default_lang) || 'auto';
   let up = null;
@@ -92,7 +102,8 @@ function openSheet(file, state) {
     fd.append('file', file);
     fd.append('type', f.type.value);
     fd.append('title', f.title.value.trim() || base);
-    if (f.course.value.trim()) fd.append('course', f.course.value.trim());
+    if (pre) fd.append('course_id', pre.course_id);
+    else if (f.course && f.course.value.trim()) fd.append('course', f.course.value.trim());
     fd.append('lang', f.lang.value);
     err.hidden = true; prog.hidden = false;
     f.querySelector('.cta').disabled = true;
@@ -138,15 +149,23 @@ function heroCards(state) {
   return wrap;
 }
 
-function paintActive(act, state) {
+function paintActive(act, state, docs = []) {
   const busy = state.jobs.filter((j) => STEP[j.status]);
   act.innerHTML = '<h3>⚙️ กำลังทำ</h3>';
-  if (!busy.length) act.insertAdjacentHTML('beforeend', '<div class="empty">ไม่มีงานค้าง ✨</div>');
+  if (!busy.length && !docs.length) act.insertAdjacentHTML('beforeend', '<div class="empty">ไม่มีงานค้าง ✨</div>');
   for (const j of busy) {
     const pct = Math.round((j.progress || 0) * 100);
     const d = document.createElement('div');
     d.className = 'act';
     d.innerHTML = `<div class="t">${esc(j.title)}</div><div class="m">${STEP[j.status]}${j.status === 'transcribing' ? ` ${pct}%` : ''}</div><div class="prog"><i style="width:${j.status === 'queued' ? 0 : pct}%"></i></div>`;
+    act.appendChild(d);
+  }
+  for (const x of docs) {
+    const d = document.createElement('a');
+    d.className = 'act';
+    d.href = `#/doc/${encodeURIComponent(x.id)}`;
+    d.style.cssText = 'display:block;text-decoration:none;color:inherit';
+    d.innerHTML = `<div class="t">${esc(x.title)}</div><div class="m"><span class="spin"></span> กำลังสรุปสไลด์</div>`;
     act.appendChild(d);
   }
 }
@@ -173,8 +192,10 @@ export function renderHome(el, state) {
   el.appendChild(card);
   const rc = mountRecordCard(hero.querySelector('#recslot'));
   const act = hero.querySelector('#active');
-  const paint = (s) => { paintActive(act, s); paintRecent(card, s); };
-  paint(state);
+  let docs = [], dead = false;
+  const paint = (s) => { paintActive(act, s, docs); paintRecent(card, s); };
+  const loadDocs = (s) => api.get('/api/documents?pack_status=queued,working').then((d) => { if (!dead) { docs = d; paintActive(act, s, docs); } }).catch(() => {});
+  paint(state); loadDocs(state);
   if (!state.suggest.length) api.get('/api/courses/suggest').then((s) => { state.suggest = s; }).catch(() => {});
-  return { update: paint, destroy: () => rc.destroy() };
+  return { update: (s) => { paint(s); loadDocs(s); }, destroy: () => { dead = true; rc.destroy(); } };
 }

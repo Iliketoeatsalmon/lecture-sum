@@ -7,36 +7,49 @@ import threading
 import time
 
 from . import config, core, events, health, storage
+from .catalog import Catalog
 from .db import DB, Job
+from .pack_worker import process_pack
 
 log = logging.getLogger(__name__)
 
 
 class Worker:
-    def __init__(self, db: DB, *, backend=None, summarize=None, write_notes=None, poll: float = 1.0):
+    def __init__(self, db: DB, *, backend=None, summarize=None, write_notes=None, poll: float = 1.0,
+                 catalog=None, run_pack=None, export_pack=None):
         self.db = db
+        self.catalog = catalog if catalog is not None else Catalog(db)
+        self._run_pack = run_pack
+        self._export_pack = export_pack
         self._backend = backend
         self._summarize = summarize
         self._write_notes = write_notes
         self.poll = poll
         self._wake = threading.Event()
+        self._pack_wake = threading.Event()
+        self._pack_thread: threading.Thread | None = None
         self._stop = False
         self._thread: threading.Thread | None = None
 
     # --- lifecycle
     def start(self) -> None:
         self.db.recover()
+        self.catalog.recover_packs()
         events.bump()
         self._stop = False
         self._thread = threading.Thread(target=self._loop, daemon=True, name="lecturesum-worker")
         self._thread.start()
+        self._pack_thread = threading.Thread(target=self._pack_loop, daemon=True, name="lecturesum-packs")
+        self._pack_thread.start()
 
     def stop(self) -> None:
         self._stop = True
         self._wake.set()
+        self._pack_wake.set()
 
     def wake(self) -> None:
         self._wake.set()
+        self._pack_wake.set()
 
     def _loop(self) -> None:
         while not self._stop:
@@ -50,6 +63,23 @@ class Worker:
                 continue
             self._wake.wait(self.poll)
             self._wake.clear()
+
+    def _pack_loop(self) -> None:
+        while not self._stop:
+            try:
+                pack = self.catalog.next_pack()
+            except Exception:
+                log.exception("next_pack failed")
+                pack = None
+            if pack is not None:
+                try:
+                    process_pack(self, pack)
+                except Exception:
+                    log.exception("process_pack crashed")
+                else:
+                    continue
+            self._pack_wake.wait(self.poll)
+            self._pack_wake.clear()
 
     def retry(self, job_id: str) -> None:
         prev = self.db.get(job_id)

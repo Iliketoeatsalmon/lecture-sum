@@ -14,8 +14,11 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import config, events, fs_guard, health, native_rec, recording, storage
+from . import config, paths, events, fs_guard, health, native_rec, recording, storage
+from .api_courses import make_router as courses_router
+from .api_docs import make_router as docs_router
 from .api_jobs import make_router
+from .catalog import Catalog
 from .db import DB
 from .worker import Worker
 
@@ -152,11 +155,17 @@ def create_app(db: DB, worker: Worker, *, web_dir: Path | None = None) -> FastAP
             return JSONResponse({"detail": "origin ไม่ได้รับอนุญาต"}, status_code=403)
         return await call_next(request)
 
-    app.include_router(make_router(db, worker))
-    app.include_router(_system_router(db, worker))
-    rec = recording.router(db, worker)
+    catalog = Catalog(db)
+    worker.catalog = catalog
+    catalog.migrate(config.load().get("courses") or [])
+    catalog.sweep_orphans(paths.home() / "documents")
+    app.include_router(make_router(db, worker, catalog))
+    app.include_router(_system_router(db, worker))  # before courses router: /courses/suggest
+    app.include_router(courses_router(db, catalog))
+    app.include_router(docs_router(catalog, worker))
+    rec = recording.router(db, worker, catalog=catalog)
     app.include_router(rec)
-    app.include_router(native_rec.router(db, worker, rec.finalize))
+    app.include_router(native_rec.router(db, worker, rec.finalize, catalog))
 
     def _watch() -> None:
         while not events.closing.wait(10):

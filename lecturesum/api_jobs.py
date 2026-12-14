@@ -13,6 +13,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 
 from . import config, core, peaks, storage
+from .catalog import Catalog
 from .db import DB, Job
 from .worker import Worker
 
@@ -49,7 +50,9 @@ def _unlink(p) -> None:
         pass
 
 
-def make_router(db: DB, worker: Worker) -> APIRouter:
+def make_router(db: DB, worker: Worker, catalog: Catalog | None = None) -> APIRouter:
+    from .api_courses import resolve_course
+    catalog = catalog or Catalog(db)
     r = APIRouter(prefix="/api")
 
     def need(job_id: str) -> Job:
@@ -58,13 +61,14 @@ def make_router(db: DB, worker: Worker) -> APIRouter:
             raise HTTPException(404, "ไม่พบงานนี้")
         return job
 
-    def _import(tmp_name, title, type, course, lang, use_local=False):
+    def _import(tmp_name, title, type, course, lang, use_local=False, course_id=None):
         _, duration = core.probe_audio(tmp_name)
         if not duration or duration <= 0:
             return JSONResponse({"detail": "อ่านไฟล์เสียงไม่ได้"}, status_code=422)
         cfg = config.load()
         audio_dir = config.DEFAULTS["audio_dir"] if use_local else cfg["audio_dir"]
-        job = db.create_job(title=title, type=type, course=course,
+        cid, cname = resolve_course(catalog, course_id, course)
+        job = db.create_job(title=title, type=type, course=cname, course_id=cid,
                             lang=lang or cfg["default_lang"], audio_path=None,
                             status="queued", duration=duration)
         try:
@@ -86,9 +90,12 @@ def make_router(db: DB, worker: Worker) -> APIRouter:
     @r.post("/jobs")
     async def create_job(file: UploadFile = File(...), title: str | None = Form(None),
                          type: str = Form("lecture"), course: str | None = Form(None),
-                         lang: str | None = Form(None), use_local: int = Form(0)):
+                         lang: str | None = Form(None), use_local: int = Form(0),
+                         course_id: str | None = Form(None)):
         check_type(type)
         check_lang(lang)
+        if course_id and catalog.course(course_id) is None:
+            raise HTTPException(422, "ไม่พบวิชานี้")
         orig = file.filename or "audio"
         tmp = tempfile.NamedTemporaryFile(delete=False, suffix=Path(orig).suffix)
         try:
@@ -96,7 +103,7 @@ def make_router(db: DB, worker: Worker) -> APIRouter:
                 while chunk := await file.read(1024 * 1024):
                     await run_in_threadpool(tmp.write, chunk)
             return await run_in_threadpool(
-                _import, tmp.name, title or Path(orig).stem, type, course or None, lang, bool(use_local))
+                _import, tmp.name, title or Path(orig).stem, type, course or None, lang, bool(use_local), course_id or None)
         finally:
             _unlink(tmp.name)
 
@@ -113,6 +120,9 @@ def make_router(db: DB, worker: Worker) -> APIRouter:
     def patch_job(job_id: str, body: dict):
         need(job_id)
         fields = {k: v for k, v in body.items() if k in ("title", "course", "type", "lang")}
+        if "course" in body or body.get("course_id"):
+            cid, cname = resolve_course(catalog, body.get("course_id"), body.get("course"))
+            fields["course"], fields["course_id"] = cname, cid
         if "type" in fields:
             check_type(fields["type"])
         if "lang" in fields:

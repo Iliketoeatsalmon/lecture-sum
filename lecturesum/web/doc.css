@@ -1,0 +1,31 @@
+.docpage{min-height:0}
+.dhead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.dhead .sp{flex:1}
+.dhead .m,.dnav .m,.pfoot,.pstate .m{font-size:12px;color:var(--ink3)}
+.crumb{font-size:13px;color:var(--acc1);text-decoration:none;white-space:nowrap}
+.crumb:hover{text-decoration:underline}
+.dtitle{flex:1;min-width:160px;font:700 18px inherit;background:transparent;border:1px solid transparent;border-radius:8px;padding:4px 8px;color:var(--ink)}
+.dtitle:hover,.dtitle:focus{border-color:var(--hair);background:var(--glass2);outline:none}
+.dsplit{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:16px;flex:1;min-height:0}
+.dview,.dpack{display:flex;flex-direction:column;min-height:0;padding:12px;gap:8px}
+.dview iframe{flex:1;width:100%;min-height:0;border:0;border-radius:10px;background:var(--glass2)}
+.dnav{display:flex;align-items:center;gap:8px}
+.dnav input{width:64px;text-align:center;padding:4px;border:1px solid var(--hair);border-radius:8px;background:var(--glass2);color:var(--ink);font:inherit}
+.dpack{overflow:hidden}
+.pbar{display:flex;align-items:center;gap:8px}.pbar .sp{flex:1}
+.pbody{flex:1;overflow-y:auto;min-height:0;padding-right:4px}
+.pstate{margin:auto;display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center;padding:24px}
+.pico{font-size:40px}.perr{max-width:360px;word-break:break-word}
+.btn.big{font-size:16px;padding:12px 26px}
+.spin.big{width:28px;height:28px;border-width:3px;color:var(--acc1)}
+button.pg{all:unset;font:600 11.5px ui-monospace,"SF Mono",monospace;color:var(--acc1);background:var(--accbg);padding:2px 7px;border-radius:6px;display:inline-flex;cursor:pointer}
+button.pg:hover{filter:brightness(1.15)}
+.pack details{background:var(--glass2);border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin:8px 0}
+.pack summary{cursor:pointer;font-weight:600;color:var(--acc1)}
+.pack details[open] summary{margin-bottom:6px}
+.crs.arch{opacity:.8}
+@media (max-width:900px){
+  .dsplit{grid-template-columns:1fr;overflow-y:auto}
+  .dview{height:60vh;flex:none}
+  .dpack{min-height:320px;overflow:visible}.pbody{overflow:visible}
+}

@@ -1,8 +1,8 @@
 import { api } from '../api.js';
-import { esc, toast, fmtBytes, setTheme, safeColor } from '../app.js';
+import { esc, toast, fmtBytes, setTheme, safeColor, RENAME_NOTE } from '../app.js';
 
-export const COLORS = ['#8b5cf6', '#3b82f6', '#06b6d4', '#10b981', '#f59e0b', '#ef4444', '#ec4899', '#64748b'];
-const HEX = /^#[0-9a-f]{6}$/i;
+import { COLORS, HEX, swatchesHtml, bindSwatches } from '../courses.js';
+export { COLORS };
 
 // Folder picker: native dialog inside the app window, else the text field is used as-is.
 export async function pickInto(input) {
@@ -38,7 +38,7 @@ const modelLine = (m) => {
 
 export function renderSettings(el) {
   el.innerHTML = '<div class="loading">กำลังโหลด…</div>';
-  let timer = null, dead = false, cfg = null, st = null, courses = [], pickColor = COLORS[0];
+  let timer = null, dead = false, cfg = null, st = null, courses = [], archived = [], pickColor = COLORS[0];
   const $ = (s) => el.querySelector(s);
 
   async function save(patch, msg = 'บันทึกแล้ว') {
@@ -71,20 +71,47 @@ export function renderSettings(el) {
 
   function paintCourses() {
     const sug = (window.LS.state.suggest || []).filter((n) => !courses.some((c) => c.name === n));
-    $('#courses').innerHTML = courses.map((c, i) => `<div class="crs"><span class="cd" style="background:${safeColor(c.color)}"></span><span class="nm">${esc(c.name)}</span><button class="x" data-i="${i}" aria-label="ลบ">✕</button></div>`).join('') || '<div class="hint">ยังไม่มีวิชา</div>';
-    $('#courses').querySelectorAll('.x').forEach((b) => { b.onclick = () => { courses.splice(+b.dataset.i, 1); paintCourses(); }; });
+    const box = $('#courses');
+    box.innerHTML = courses.map((c, i) => `<div class="crs"><button class="cd cdb" data-i="${i}" style="background:${safeColor(c.color)}" aria-label="เปลี่ยนสี" title="เปลี่ยนสี"></button><input class="nm cn-in" data-i="${i}" value="${esc(c.name)}" maxlength="80"><button class="x" data-i="${i}" aria-label="เก็บเข้าคลัง" title="เก็บเข้าคลัง">🗄</button></div>`).join('') || '<div class="hint">ยังไม่มีวิชา</div>';
+    box.querySelectorAll('.cdb').forEach((b) => { b.onclick = () => { const c = courses[+b.dataset.i]; const k = COLORS.indexOf(c.color); patchCourse(c, { color: COLORS[(k + 1) % COLORS.length] }); }; });
+    box.querySelectorAll('.cn-in').forEach((inp) => {
+      const c = courses[+inp.dataset.i];
+      const go = () => { const v = inp.value.trim(); if (v && v !== c.name) patchCourse(c, { name: v }); else inp.value = c.name; };
+      inp.onblur = go; inp.onkeydown = (e) => { if (e.key === 'Enter') inp.blur(); };
+    });
+    box.querySelectorAll('.x').forEach((b) => { b.onclick = () => archiveCourse(courses[+b.dataset.i]); });
+    const ab = $('#archived');
+    ab.hidden = !archived.length;
+    ab.innerHTML = archived.length ? `<summary>🗄 คลังวิชา (${archived.length})</summary>` + archived.map((c, i) => `<div class="crs arch"><span class="cd" style="background:${safeColor(c.color)}"></span><span class="nm">${esc(c.name)}</span><button class="btn sm" data-i="${i}">กู้คืน</button></div>`).join('') : '';
+    ab.querySelectorAll('button[data-i]').forEach((b) => { b.onclick = () => patchCourse(archived[+b.dataset.i], { archived: false }); });
     $('#chips').innerHTML = sug.length ? 'แนะนำจาก vault: ' + sug.map((n) => `<button class="chip" data-n="${esc(n)}">+ ${esc(n)}</button>`).join('') : '';
     $('#chips').querySelectorAll('.chip').forEach((b) => { b.onclick = () => addCourse(b.dataset.n); });
-    $('#swatches').innerHTML = COLORS.map((c) => `<button class="sw1 ${c === pickColor ? 'on' : ''}" data-c="${c}" style="background:${c}" aria-label="${c}"></button>`).join('');
-    $('#swatches').querySelectorAll('.sw1').forEach((b) => { b.onclick = () => { pickColor = b.dataset.c; paintCourses(); }; });
+    $('#swatches').innerHTML = swatchesHtml(pickColor);
+    bindSwatches($('#swatches'), (c) => { pickColor = c; paintCourses(); });
   }
-  function addCourse(name) {
+  async function loadCourses() {
+    try { const all = await api.get('/api/courses?include_archived=1'); courses = all.filter((c) => !c.archived); archived = all.filter((c) => c.archived); } catch (e) { return; }
+    if (!dead && $('#courses')) paintCourses();
+  }
+  async function patchCourse(c, body) {
+    try { await api.patch(`/api/courses/${encodeURIComponent(c.id)}`, body); await loadCourses(); window.LS.refresh(); if (body.name) toast(RENAME_NOTE, 'good'); }
+    catch (e) { toast(e.detail, 'err'); loadCourses(); }
+  }
+  async function archiveCourse(c) {
+    const ok = await ask(`เก็บวิชา "${c.name}" เข้าคลัง?`, 'วิชาจะหายจากรายการ แต่คลาสและสไลด์ยังอยู่ในระบบ', [{ label: 'ยกเลิก', value: false }, { label: 'เก็บเข้าคลัง', value: true, cta: true }]);
+    if (!ok) return;
+    try { await api.del(`/api/courses/${encodeURIComponent(c.id)}?archive=1`); await loadCourses(); window.LS.refresh(); }
+    catch (e) { toast(e.detail, 'err'); }
+  }
+  async function addCourse(name) {
     name = (name || '').trim();
     if (!name) return;
     if (courses.some((c) => c.name === name)) { toast('มีวิชานี้อยู่แล้ว'); return; }
-    courses.push({ name, color: HEX.test(pickColor) ? pickColor : COLORS[0] });
-    const i = $('#cname'); if (i) i.value = '';
-    paintCourses();
+    try {
+      await api.post('/api/courses', { name, color: HEX.test(pickColor) ? pickColor : COLORS[0] });
+      const i = $('#cname'); if (i) i.value = '';
+      await loadCourses(); window.LS.refresh();
+    } catch (e) { toast(e.detail, 'err'); }
   }
 
   async function loadMics() {
@@ -122,17 +149,15 @@ export function renderSettings(el) {
       <select id="lang"><option value="auto">ตรวจเอง</option><option value="en">English</option><option value="th">ไทย</option></select></section>
     <section class="card"><h3>🎨 ธีม</h3><div class="sw" id="theme">
       ${[['auto', 'ตามเครื่อง'], ['light', 'สว่าง'], ['dark', 'มืด']].map(([k, l]) => `<button data-t="${k}" class="${(cfg.theme || 'auto') === k ? 'on' : ''}">${l}</button>`).join('')}</div></section>
-    <section class="card wide"><h3>🎓 วิชา</h3><div id="courses"></div>
+    <section class="card wide"><h3>🎓 วิชา</h3><div id="courses"></div><details id="archived" hidden></details>
       <div class="frow"><input id="cname" placeholder="ชื่อวิชา"><button class="btn" id="cadd">เพิ่ม</button></div>
-      <div class="swatches" id="swatches"></div><div class="chips" id="chips"></div>
-      <div class="acts"><button class="btn cta" id="s-courses">บันทึกวิชา</button></div></section>
+      <div class="swatches" id="swatches"></div><div class="chips" id="chips"></div></section>
     <section class="card"><h3>🤖 Claude</h3><div class="stat" id="st-claude"></div>
       <div class="acts"><button class="btn" id="recheck">ตรวจอีกครั้ง</button></div></section>
     <section class="card"><h3>🎙 โมเดลถอดเสียง</h3><div class="stat" id="st-model"></div>
       <div class="acts"><button class="btn cta" id="dl" hidden>ดาวน์โหลด</button></div></section>
     <section class="card"><h3>ℹ️ เวอร์ชัน</h3><div class="stat" id="st-ver">–</div></section></div>`;
     $('#lang').value = cfg.default_lang || 'auto';
-    courses = (cfg.courses || []).map((c) => ({ name: c.name, color: c.color }));
     el.querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => pickInto($(b.dataset.pick)); });
     $('#s-vault').onclick = () => save({ vault_path: $('#vault').value.trim() || null });
     $('#s-folders').onclick = () => {
@@ -156,14 +181,13 @@ export function renderSettings(el) {
     });
     $('#cadd').onclick = () => addCourse($('#cname').value);
     $('#cname').onkeydown = (e) => { if (e.key === 'Enter') addCourse(e.target.value); };
-    $('#s-courses').onclick = () => save({ courses: courses.filter((c) => c.name && HEX.test(c.color)) });
     $('#recheck').onclick = async () => {
       try { st = { ...st, claude: await api.post('/api/claude/check') }; paintDynamic(); clearTimeout(timer); poll(); } catch (e) { toast(e.detail, 'err'); }
     };
     $('#dl').onclick = async () => {
       try { await api.post('/api/model/download'); clearTimeout(timer); poll(); } catch (e) { toast(e.detail, 'err'); }
     };
-    paintCourses();
+    loadCourses();
     if (!(window.LS.state.suggest || []).length) {
       api.get('/api/courses/suggest').then((s) => { window.LS.state.suggest = s; if (!dead) { paintCourses(); $('#vhint').hidden = !window.LS.state.vaultPending; } }).catch(() => {});
     }
