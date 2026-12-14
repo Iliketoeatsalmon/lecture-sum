@@ -1,0 +1,71 @@
+import sqlite3
+
+from lecturesum.catalog import Catalog
+from lecturesum.db import DB
+from lecturesum.sync import schema
+
+
+def _setup(tmp_path):
+    db = DB(tmp_path / "t.db")
+    cat = Catalog(db)
+    schema.install(db)
+    return db, cat
+
+
+def _changes(db):
+    return [(r["entity"], r["entity_id"], r["op"]) for r in db.conn.execute("SELECT * FROM changes ORDER BY seq")]
+
+
+def test_install_idempotent(tmp_path):
+    db, _ = _setup(tmp_path)
+    schema.install(db)
+    assert schema.latest_seq(db) == 0
+
+
+def test_job_changes_and_updated_at(tmp_path):
+    db, _ = _setup(tmp_path)
+    j = db.create_job(title="a", type="lecture", course=None, lang="en", audio_path=None)
+    assert j.updated_at == j.created_at
+    j2 = db.update(j.id, progress=0.5)
+    assert j2.updated_at > j.updated_at
+    db.delete(j.id)
+    assert _changes(db) == [("job", j.id, "upsert")] * 2 + [("job", j.id, "delete")]
+    assert schema.latest_seq(db) == 3
+
+
+def test_pin_logs_job_upsert(tmp_path):
+    db, _ = _setup(tmp_path)
+    db.add_pin("jx", 1.0)
+    assert _changes(db) == [("job", "jx", "upsert")]
+
+
+def test_course_and_document(tmp_path):
+    db, cat = _setup(tmp_path)
+    db.conn.execute("INSERT INTO courses VALUES ('c1','n','red','x','x',0)")
+    db.conn.execute("UPDATE courses SET name='m' WHERE id='c1'")
+    db.conn.execute("INSERT INTO documents (id,course_id,title,filename,path,sha256,created_at,updated_at)"
+                    " VALUES ('d1','c1','t','f','p','s','x','x')")
+    db.conn.execute("DELETE FROM documents WHERE id='d1'")
+    assert _changes(db) == [("course", "c1", "upsert"), ("course", "c1", "upsert"),
+                            ("document", "d1", "upsert"), ("document", "d1", "delete")]
+
+
+def test_ink(tmp_path):
+    db, _ = _setup(tmp_path)
+    db.conn.execute("INSERT INTO ink VALUES ('d1', 3, x'00', 't', NULL)")
+    db.conn.execute("DELETE FROM ink WHERE doc_id='d1'")
+    assert _changes(db) == [("ink", "d1:3", "upsert"), ("ink", "d1:3", "delete")]
+
+
+def test_old_db_migrates(tmp_path):
+    p = tmp_path / "old.db"
+    c = sqlite3.connect(p)
+    c.executescript("""CREATE TABLE jobs (id TEXT PRIMARY KEY, title TEXT NOT NULL, type TEXT NOT NULL, course TEXT,
+    lang TEXT NOT NULL, status TEXT NOT NULL, progress REAL NOT NULL DEFAULT 0.0, error TEXT, audio_path TEXT,
+    duration REAL NOT NULL DEFAULT 0.0, created_at TEXT NOT NULL, language TEXT, segments TEXT, summary_md TEXT,
+    note_path TEXT, transcript_note_path TEXT, mime TEXT);
+    INSERT INTO jobs (id,title,type,lang,status,created_at) VALUES ('o','t','lecture','en','done','2020-01-01T00:00:00');""")
+    c.commit(); c.close()
+    db = DB(p)
+    Catalog(db); schema.install(db)
+    assert db.get("o").updated_at == "2020-01-01T00:00:00"

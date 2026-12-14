@@ -19,6 +19,7 @@ from .api_courses import make_router as courses_router
 from .api_docs import make_router as docs_router
 from .api_jobs import make_router
 from .catalog import Catalog
+from .sync import schema as sync_schema
 from .db import DB
 from .worker import Worker
 
@@ -158,6 +159,7 @@ def create_app(db: DB, worker: Worker, *, web_dir: Path | None = None) -> FastAP
     catalog = Catalog(db)
     worker.catalog = catalog
     catalog.migrate(config.load().get("courses") or [])
+    sync_schema.install(db)
     catalog.sweep_orphans(paths.home() / "documents")
     app.include_router(make_router(db, worker, catalog))
     app.include_router(_system_router(db, worker))  # before courses router: /courses/suggest
