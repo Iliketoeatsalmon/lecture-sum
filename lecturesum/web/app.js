@@ -2,6 +2,11 @@ import { api } from './api.js';
 import { icons } from './icons.js';
 import { renderHome } from './views/home.js';
 import { renderJob } from './views/job.js';
+import { renderRecord } from './views/record.js';
+import { renderSettings } from './views/settings.js';
+import { renderWelcome } from './views/welcome.js';
+import { renderHistory } from './views/history.js';
+import { toggleRecording, pinNow, isRecording } from './rec-ui.js';
 
 export const state = { status: null, settings: null, jobs: [], suggest: [] };
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -29,12 +34,9 @@ function parseHash() {
   return { parts: path.split('/').filter(Boolean), query: new URLSearchParams(q) };
 }
 const soon = (title) => (el) => { el.innerHTML = `<div class="soon"><b>${esc(title)}</b><br>เร็วๆ นี้</div>`; };
-// Tasks 9-10 replace these placeholders via `views[name] = fn`.
 export const views = {
-  history: soon('ประวัติทั้งหมด'), job: soon('รายละเอียดงาน'),
-  settings: soon('ตั้งค่า'), welcome: soon('ยินดีต้อนรับ'),
+  job: renderJob, record: renderRecord, settings: renderSettings, welcome: renderWelcome, history: renderHistory,
 };
-views.job = renderJob;
 export const safeColor = (c, fb = '#8b5cf6') => (/^#[0-9a-f]{3,8}$/i.test(c || '') ? c : fb);
 export function navigate(h) { location.hash = h; }
 
@@ -76,7 +78,7 @@ function renderMain() {
 
 // ---- theme
 const mq = window.matchMedia('(prefers-color-scheme: dark)');
-function applyTheme() {
+export function applyTheme() {
   document.documentElement.dataset.theme = (state.settings && state.settings.theme) || 'auto';
 }
 function effectiveDark() {
@@ -119,7 +121,7 @@ function renderSide() {
   side.querySelectorAll('.sw button').forEach((b) => { b.onclick = () => setTheme(b.dataset.t); });
 }
 
-async function setTheme(t) {
+export async function setTheme(t) {
   if (!state.settings) return;
   state.settings.theme = t;
   applyTheme(); renderSide();
@@ -150,10 +152,21 @@ function onChange() {
   }, 200);
 }
 
-window.LS = {
-  toast, navigate, refresh: onChange,
-  startRecording() { toast('เร็วๆ นี้'); }, // Task 10 replaces
-};
+window.LS = { toast, navigate, refresh: onChange, state, applyTheme, renderSide };
+
+// A file dropped outside the drop zone must not navigate the window away.
+window.addEventListener('dragover', (e) => e.preventDefault());
+window.addEventListener('drop', (e) => e.preventDefault());
+
+// Global shortcuts: ⌘R start/stop, ⌘B pin (ignored while typing).
+window.addEventListener('keydown', (e) => {
+  if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+  const el = document.activeElement;
+  if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
+  const k = e.key.toLowerCase();
+  if (k === 'r') { e.preventDefault(); toggleRecording(); }
+  else if (k === 'b' && isRecording()) { e.preventDefault(); pinNow(); }
+});
 
 async function boot() {
   window.addEventListener('hashchange', route);

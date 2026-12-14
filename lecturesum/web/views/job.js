@@ -160,7 +160,10 @@ export function renderJob(el, state) {
         try { await api.post(`${base}/retry`); load(); window.LS.refresh(); } catch (e) { toast(e.detail, 'err'); }
       };
     } else if (job.status === 'interrupted') {
-      box.innerHTML = '<div class="state"><b>อัดค้าง</b><div>การอัดเสียงถูกขัดจังหวะ — การประมวลผลส่วนที่อัดได้จะมาเร็วๆ นี้</div></div>';
+      box.innerHTML = '<div class="state"><b>อัดค้าง</b><div>การอัดเสียงถูกขัดจังหวะ — ประมวลผลส่วนที่อัดได้เลย</div><button class="btn cta" id="rs">ประมวลผลส่วนที่อัดได้</button></div>';
+      box.querySelector('#rs').onclick = async () => {
+        try { await api.post(`${base}/resume`); toast('ส่งเข้าคิวประมวลผลแล้ว', 'good'); load(); window.LS.refresh(); } catch (e) { toast(e.detail, 'err'); }
+      };
     } else if (job.summary_md) {
       box.appendChild(renderSummary(job.summary_md, onSeekClick));
     } else {

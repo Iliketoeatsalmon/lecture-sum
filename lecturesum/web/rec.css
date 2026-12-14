@@ -1,0 +1,19 @@
+.recc.focused{padding:32px 28px;max-width:460px;margin:0 auto;width:100%}
+.recc.focused .rb{width:96px;height:96px}.recc.focused .rb i{width:30px;height:30px}
+.recc.focused .tm{font-size:34px}
+.recpage{display:flex;flex-direction:column;gap:14px;align-items:center;padding-top:20px}
+.recpage .hint{font-size:12px;color:var(--ink3);text-align:center}
+.rb.on{animation:pulse 1.6s ease-out infinite}
+.rb.on i{border-radius:6px;background:#fff}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,69,58,.45),0 12px 24px -8px rgba(224,38,28,.7)}100%{box-shadow:0 0 0 22px rgba(255,69,58,0),0 12px 24px -8px rgba(224,38,28,.7)}}
+.rb.busy{background:var(--glass2);box-shadow:none;cursor:default}
+.spin.big{width:26px;height:26px;color:var(--acc1)}
+.racts{display:flex;gap:8px}
+.warn{font-size:12px;color:var(--orange);background:rgba(255,159,10,.14);border-radius:8px;padding:5px 10px;text-align:center}
+.warn[hidden]{display:none}
+.rform{display:flex;flex-direction:column;gap:9px;width:100%}
+.rform label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--ink2)}
+.rform input,.rform select{background:var(--glass2);border:1px solid var(--line);border-radius:10px;padding:7px 10px;font-size:13px;outline:none}
+.rform input:focus,.rform select:focus{border-color:var(--acc1)}
+.rform .acts{display:flex;gap:8px;justify-content:flex-end}
+.recc{align-items:stretch}.recc>*{align-self:center}.recc>.rform{align-self:stretch}

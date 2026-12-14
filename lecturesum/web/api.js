@@ -40,12 +40,15 @@ export const api = {
 };
 
 // Upload with progress (fetch has no upload progress). Resolves job, rejects {status, detail}.
+// The returned promise has .abort(); an aborted upload rejects with {aborted:true}.
 export function upload(path, form, onProgress) {
-  return new Promise((resolve, reject) => {
-    const x = new XMLHttpRequest();
+  const x = new XMLHttpRequest();
+  const p = new Promise((resolve, reject) => {
     x.open('POST', path);
     x.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
     x.onerror = () => reject({ status: 0, detail: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' });
+    x.onabort = () => reject({ status: 0, detail: 'ยกเลิกแล้ว', aborted: true });
+    x.ontimeout = () => reject({ status: 0, detail: 'หมดเวลาเชื่อมต่อ' });
     x.onload = () => {
       let d = null; try { d = JSON.parse(x.responseText); } catch (e) { /* ignore */ }
       if (x.status >= 200 && x.status < 300) resolve(d);
@@ -53,4 +56,16 @@ export function upload(path, form, onProgress) {
     };
     x.send(form);
   });
+  p.abort = () => x.abort();
+  return p;
+}
+
+// Raw chunk POST for the recorder. Never throws: {status, data} (status 0 = network error).
+export async function postRaw(path, blob) {
+  let res;
+  try { res = await fetch(path, { method: 'POST', body: blob, headers: { 'Content-Type': 'application/octet-stream' } }); }
+  catch (e) { return { status: 0, data: null }; }
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* ignore */ }
+  return { status: res.status, data };
 }

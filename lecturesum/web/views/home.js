@@ -1,6 +1,7 @@
 import { api, upload } from '../api.js';
 import { icons, typeInfo } from '../icons.js';
 import { esc, toast, navigate } from '../app.js';
+import { mountRecordCard } from '../rec-ui.js';
 
 const MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
 const STEP = { queued: 'รอคิว', transcribing: 'กำลังถอดเสียง', summarizing: 'กำลังสรุป' };
@@ -26,10 +27,15 @@ async function retry(id) {
   catch (e) { toast(e.detail, 'err'); }
 }
 
+async function resume(id) {
+  try { await api.post(`/api/jobs/${encodeURIComponent(id)}/resume`); toast('ส่งเข้าคิวประมวลผลแล้ว', 'good'); window.LS.refresh(); }
+  catch (e) { toast(e.detail, 'err'); }
+}
+
 function pill(job) {
   const pct = Math.round((job.progress || 0) * 100);
   if (job.status === 'error') return ['p-err', '✕ สรุปไม่สำเร็จ · ลองใหม่', () => retry(job.id)];
-  if (job.status === 'interrupted') return ['p-warn', 'อัดค้าง'];
+  if (job.status === 'interrupted') return ['p-warn', 'อัดค้าง · ประมวลผลส่วนที่อัดได้', () => resume(job.id)];
   if (job.status === 'recording') return ['p-err', '● กำลังอัด'];
   if (job.status === 'queued') return ['p-idle', 'รอคิว'];
   if (job.status === 'transcribing') return ['p-run', `<span class="spin"></span>ถอดเสียง ${pct}%`];
@@ -72,7 +78,11 @@ function openSheet(file, state) {
   const f = sc.querySelector('form');
   f.title.value = base;
   f.lang.value = (state.settings && state.settings.default_lang) || 'auto';
-  const close = () => sc.remove();
+  let up = null;
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
+  const close = () => { if (up) up.abort(); document.removeEventListener('keydown', onKey); sc.remove(); };
+  document.addEventListener('keydown', onKey);
+  sc.onclick = (e) => { if (e.target === sc) close(); };
   sc.querySelector('[data-x]').onclick = close;
   const err = sc.querySelector('.err'), prog = sc.querySelector('.prog');
   f.onsubmit = async (ev) => {
@@ -86,9 +96,12 @@ function openSheet(file, state) {
     err.hidden = true; prog.hidden = false;
     f.querySelector('.cta').disabled = true;
     try {
-      await upload('/api/jobs', fd, (p) => { prog.firstChild.style.width = `${Math.round(p * 100)}%`; });
+      up = upload('/api/jobs', fd, (p) => { prog.firstChild.style.width = `${Math.round(p * 100)}%`; });
+      await up; up = null;
       close(); toast('นำเข้าแล้ว กำลังเข้าคิว', 'good'); window.LS.refresh();
     } catch (e) {
+      up = null;
+      if (e.aborted) return;
       prog.hidden = true; f.querySelector('.cta').disabled = false;
       err.hidden = false;
       err.textContent = e.status === 409 ? e.detail : e.status === 422 ? 'อ่านไฟล์เสียงไม่ได้' : (e.detail || 'นำเข้าไม่สำเร็จ');
@@ -99,15 +112,12 @@ function openSheet(file, state) {
 function heroCards(state) {
   const wrap = document.createElement('div');
   wrap.className = 'hero';
-  const bars = Array.from({ length: 22 }, (_, i) => `<b style="height:${6 + Math.round(Math.abs(Math.sin(i * 0.9)) * 18)}px"></b>`).join('');
   wrap.innerHTML = `
     <div class="card"><div class="drop" id="drop">
       <div class="ic">${icons.upload}</div><b>ลากไฟล์เสียงมาวาง</b>.m4a · .mp3 · .wav · .aac · .webm
       <button class="btn" id="pick" style="margin-top:4px">เลือกไฟล์…</button>
       <input type="file" id="file" accept="audio/*,.m4a,.mp3,.wav,.aac,.webm" hidden></div></div>
-    <div class="card recc"><button class="rb" id="rec" aria-label="เริ่มอัด"><i></i></button>
-      <div class="tm">00:00:00</div><div class="wave">${bars}</div>
-      <small>⌘R เริ่มอัด · ⌘B ปักหมุดช่วงสำคัญ</small></div>
+    <div class="card recc" id="recslot"></div>
     <div class="card" id="active"></div>`;
   const drop = wrap.querySelector('#drop'), input = wrap.querySelector('#file');
   const take = (f) => { if (f) openSheet(f, state); };
@@ -116,8 +126,10 @@ function heroCards(state) {
   drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
   drop.ondragleave = () => drop.classList.remove('over');
   drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); take(e.dataTransfer.files[0]); };
-  wrap.querySelector('#rec').onclick = () => window.LS.startRecording();
-  const act = wrap.querySelector('#active');
+  return wrap;
+}
+
+function paintActive(act, state) {
   const busy = state.jobs.filter((j) => STEP[j.status]);
   act.innerHTML = '<h3>⚙️ กำลังทำ</h3>';
   if (!busy.length) act.insertAdjacentHTML('beforeend', '<div class="empty">ไม่มีงานค้าง ✨</div>');
@@ -128,27 +140,32 @@ function heroCards(state) {
     d.innerHTML = `<div class="t">${esc(j.title)}</div><div class="m">${STEP[j.status]}${j.status === 'transcribing' ? ` ${pct}%` : ''}</div><div class="prog"><i style="width:${j.status === 'queued' ? 0 : pct}%"></i></div>`;
     act.appendChild(d);
   }
-  return wrap;
 }
 
-export async function renderHome(el, state) {
+function paintRecent(card, state) {
+  card.innerHTML = '<h3>🕒 ล่าสุด<a class="more" href="#/history">ดูทั้งหมด →</a></h3>';
+  if (!state.jobs.length) card.insertAdjacentHTML('beforeend', '<div class="empty">ยังไม่มีงาน — ลากไฟล์เสียงมาวางหรือกดอัดเสียงเพื่อเริ่ม</div>');
+  for (const j of state.jobs.slice(0, 8)) card.appendChild(jobRow(j));
+}
+
+// Returns {update, destroy}: SSE only repaints the job cards, never the record card or sheets.
+export function renderHome(el, state) {
   const vault = state.settings && state.settings.vault_path;
   const bar = document.createElement('div');
-  bar.className = 'bar';
+  bar.className = 'topbar';
   bar.innerHTML = `<div class="search">${icons.search}ค้นหาทุกคลาส — เร็วๆ นี้<kbd>⌘K</kbd></div><div class="sp"></div>
     <button class="btn" id="obs">${icons.book}${vault ? 'Obsidian ✓' : 'ตั้งค่า Obsidian'}</button>`;
   bar.querySelector('#obs').onclick = () => navigate('#/settings');
   el.appendChild(bar);
-  el.appendChild(heroCards(state));
-
+  const hero = heroCards(state);
+  el.appendChild(hero);
   const card = document.createElement('div');
   card.className = 'card';
-  card.innerHTML = '<h3>🕒 ล่าสุด<a class="more" href="#/history">ดูทั้งหมด →</a></h3>';
-  if (!state.jobs.length) card.insertAdjacentHTML('beforeend', '<div class="empty">ยังไม่มีงาน — ลากไฟล์เสียงมาวางเพื่อเริ่ม</div>');
-  for (const j of state.jobs.slice(0, 8)) card.appendChild(jobRow(j));
   el.appendChild(card);
-
-  if (!state.suggest.length) {
-    api.get('/api/courses/suggest').then((s) => { state.suggest = s; }).catch(() => {});
-  }
+  const rc = mountRecordCard(hero.querySelector('#recslot'));
+  const act = hero.querySelector('#active');
+  const paint = (s) => { paintActive(act, s); paintRecent(card, s); };
+  paint(state);
+  if (!state.suggest.length) api.get('/api/courses/suggest').then((s) => { state.suggest = s; }).catch(() => {});
+  return { update: paint, destroy: () => rc.destroy() };
 }
