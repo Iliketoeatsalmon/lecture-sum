@@ -12,7 +12,7 @@ from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import config, events, health, storage
+from . import config, events, health, recording, storage
 from .api_jobs import make_router
 from .db import DB
 from .worker import Worker
@@ -123,6 +123,7 @@ def create_app(db: DB, worker: Worker, *, web_dir: Path | None = None) -> FastAP
     app = FastAPI(title="lecture-sum")
     app.include_router(make_router(db, worker))
     app.include_router(_system_router(db, worker))
+    app.include_router(recording.router(db, worker))
     if web_dir is not None:
         app.mount("/", StaticFiles(directory=str(web_dir), html=True), name="web")
     return app
