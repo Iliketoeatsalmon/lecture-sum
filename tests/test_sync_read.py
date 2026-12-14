@@ -149,8 +149,17 @@ def test_every_route_requires_auth(env):
     c, *_ = env
     anon = TestClient(c.app)
     n = 0
-    for rt in c.app.routes:
+    def walk(routes):
+        for rt in routes:
+            if hasattr(rt, "original_router"):
+                yield from walk(rt.original_router.routes)
+            else:
+                yield rt
+
+    for rt in walk(c.app.routes):
         p = getattr(rt, "path", "")
+        if hasattr(rt, "original_router") or not p.startswith("/sync/v1/"):
+            continue
         if not p.startswith("/sync/v1/") or p.endswith(("/hello", "/pair")):
             continue
         for m in rt.methods - {"HEAD", "OPTIONS"}:
