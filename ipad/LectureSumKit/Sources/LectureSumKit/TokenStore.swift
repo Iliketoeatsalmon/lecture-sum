@@ -22,9 +22,13 @@ public final class KeychainTokenStore: TokenStore {
     public init(service: String = "lecturesum.sync") { self.service = service }
 
     private var base: [String: Any] {
-        [kSecClass as String: kSecClassGenericPassword,
-         kSecAttrService as String: service,
-         kSecAttrAccount as String: account]
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                kSecAttrService as String: service,
+                                kSecAttrAccount as String: account]
+        #if !os(macOS)
+        q[kSecUseDataProtectionKeychain as String] = true  // macOS needs entitlements for this; unsigned test runs use the file keychain
+        #endif
+        return q
     }
 
     public func load() -> String? {
@@ -37,11 +41,14 @@ public final class KeychainTokenStore: TokenStore {
     }
 
     public func save(_ token: String) throws {
-        clear()
-        var q = base
-        q[kSecValueData as String] = Data(token.utf8)
-        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let st = SecItemAdd(q as CFDictionary, nil)
+        let data = Data(token.utf8)
+        var st = SecItemUpdate(base as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if st == errSecItemNotFound {
+            var q = base
+            q[kSecValueData as String] = data
+            q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            st = SecItemAdd(q as CFDictionary, nil)
+        }
         guard st == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(st)) }
     }
 

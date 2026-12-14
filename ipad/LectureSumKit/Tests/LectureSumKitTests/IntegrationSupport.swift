@@ -5,7 +5,18 @@ import XCTest
 
 final class TestServer: @unchecked Sendable {
     let port: Int, syncPort: Int, home: URL
-    private let proc = Process()
+    private var pid: pid_t = 0
+
+    nonisolated(unsafe) private static var live: [pid_t] = []
+    private static let liveLock = NSLock()
+    nonisolated(unsafe) private static var hooked = false
+    private static func register(_ p: pid_t) {
+        liveLock.lock(); defer { liveLock.unlock() }
+        live.append(p)
+        if !hooked { hooked = true; atexit { TestServer.killAll() } }
+    }
+    private static func unregister(_ p: pid_t) { liveLock.lock(); live.removeAll { $0 == p }; liveLock.unlock() }
+    static func killAll() { for p in live { kill(-p, SIGKILL) } }
 
     static func freePort() -> Int {
         let s = socket(AF_INET, SOCK_STREAM, 0); defer { close(s) }
@@ -41,14 +52,24 @@ final class TestServer: @unchecked Sendable {
     private func launch(root: URL) throws {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         try Data(#"{"sync_enabled": true, "sync_port": \#(syncPort)}"#.utf8).write(to: home.appendingPathComponent("settings.json"))
-        proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        proc.arguments = ["uv", "run", "python", "-m", "lecturesum.devserver", "--port", "\(port)"]
-        proc.currentDirectoryURL = root
         var env = ProcessInfo.processInfo.environment
         env["LECTURE_SUM_HOME"] = home.path
-        proc.environment = env
-        proc.standardOutput = FileHandle.nullDevice; proc.standardError = FileHandle.nullDevice
-        try proc.run()
+        var attr: posix_spawnattr_t?
+        posix_spawnattr_init(&attr)
+        posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP))
+        posix_spawnattr_setpgroup(&attr, 0)
+        var fa: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&fa)
+        posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0)
+        posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0)
+        posix_spawn_file_actions_addchdir_np(&fa, root.path)
+        let args = ["env", "uv", "run", "python", "-m", "lecturesum.devserver", "--port", "\(port)"]
+        let cargs = args.map { strdup($0) } + [nil]
+        let cenv = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
+        defer { cargs.forEach { free($0) }; cenv.forEach { free($0) } }
+        let rc = posix_spawn(&pid, "/usr/bin/env", &fa, &attr, cargs, cenv)
+        guard rc == 0 else { throw XCTSkip("spawn failed \(rc)") }
+        Self.register(pid)
         let deadline = Date().addingTimeInterval(40)
         while Date() < deadline {
             if Self.canConnect(port) && Self.canConnect(syncPort) { return }
@@ -59,7 +80,15 @@ final class TestServer: @unchecked Sendable {
     }
 
     func stop() {
-        if proc.isRunning { proc.terminate(); proc.waitUntilExit() }
+        if pid > 0 {
+            kill(-pid, SIGTERM)
+            var st: Int32 = 0
+            for _ in 0..<50 { if waitpid(pid, &st, WNOHANG) != 0 { break }; Thread.sleep(forTimeInterval: 0.1) }
+            kill(-pid, SIGKILL)
+            waitpid(pid, &st, WNOHANG)
+            Self.unregister(pid)
+            pid = 0
+        }
         try? FileManager.default.removeItem(at: home)
     }
 

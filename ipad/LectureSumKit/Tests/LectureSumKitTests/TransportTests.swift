@@ -30,10 +30,12 @@ final class TransportTests: XCTestCase {
         XCTAssertTrue(fingerprintsMatch("AB", "ab")); XCTAssertFalse(fingerprintsMatch("ab", "ac"))
     }
 
-    #if os(iOS)
     func testKeychain() throws {
+        #if !os(iOS)
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["LS_KEYCHAIN_TEST"] == "1", "set LS_KEYCHAIN_TEST=1")
+        #endif
         let k = KeychainTokenStore(service: "lecturesum.sync.test"); defer { k.clear() }
         try k.save("x"); XCTAssertEqual(k.load(), "x")
+        try k.save("y"); XCTAssertEqual(k.load(), "y")
     }
-    #endif
 }

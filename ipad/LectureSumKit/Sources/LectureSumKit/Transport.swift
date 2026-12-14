@@ -4,24 +4,29 @@ public actor Transport {
     private var endpoint: Endpoint
     private let tokens: TokenStore
     private let session: URLSession
-    private let delegate: PinningDelegate?
+    private let ownsSession: Bool
     private var preferred: String?
 
     public init(endpoint: Endpoint, tokens: TokenStore, session: URLSession? = nil) {
         self.endpoint = endpoint
         self.tokens = tokens
         if let session {
-            self.session = session; self.delegate = nil
+            self.session = session; self.ownsSession = false
         } else {
             let cfg = URLSessionConfiguration.ephemeral
             cfg.waitsForConnectivity = false
             cfg.timeoutIntervalForRequest = 60
             let d = PinningDelegate(fp: endpoint.fp)
-            self.delegate = d
+            self.ownsSession = true
             self.session = URLSession(configuration: cfg, delegate: d, delegateQueue: nil)
         }
         self.preferred = endpoint.host
     }
+
+    deinit { if ownsSession { session.finishTasksAndInvalidate() } }
+
+    /// Release the URLSession (and its delegate). Call when a Transport is no longer needed.
+    public func close() { if ownsSession { session.finishTasksAndInvalidate() } }
 
     public func setPreferredHost(_ h: String?) { preferred = h }
     public func currentEndpoint() -> Endpoint { endpoint }
@@ -48,15 +53,15 @@ public actor Transport {
         req.httpBody = body ?? (method == "POST" || method == "PUT" ? Data() : nil)
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
         if auth, let t = tokens.load() { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
-        _ = delegate?.takePinFailure()
+        let pin = PinningDelegate(fp: endpoint.fp)
         do {
-            let (data, resp) = try await session.data(for: req)
+            let (data, resp) = try await session.data(for: req, delegate: pin)
             guard let http = resp as? HTTPURLResponse else { throw SyncError.noHost }
             var h: [String: String] = [:]
             for (k, v) in http.allHeaderFields { h["\(k)"] = "\(v)" }
             return (http.statusCode, data, h)
         } catch let e as URLError {
-            if delegate?.takePinFailure() == true { throw SyncError.fingerprintMismatch }
+            if pin.takePinFailure() { throw SyncError.fingerprintMismatch }
             throw e
         }
     }
@@ -116,6 +121,7 @@ public actor Transport {
         for host in payload.hosts {
             let ep = Endpoint(hosts: payload.hosts, host: host, port: payload.port, fp: payload.fp)
             let t = Transport(endpoint: ep, tokens: tokens)
+            defer { Task { await t.close() } }
             do {
                 _ = try await t.hello(host: host)
                 let body = try JSONSerialization.data(withJSONObject: ["code": payload.code, "device_name": deviceName, "device_id": deviceId])
