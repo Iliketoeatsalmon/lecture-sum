@@ -12,7 +12,8 @@ from datetime import datetime
 CODE_TTL = 600
 MAX_FAILS = 5
 FAIL_WINDOW = 600
-_ID_RE = re.compile(r"^[0-9a-f]{12}$")
+_ID_RE = re.compile(r"[0-9a-f]{12}")
+SEEN_THROTTLE = 60
 
 
 class PairError(Exception):
@@ -36,6 +37,7 @@ class Auth:
         self.db, self.clock = db, clock
         self._fails: list[float] = []
         self._locked = False
+        self._seen: dict[str, float] = {}
 
     def new_pair_code(self) -> tuple[str, float]:
         code = base64.b32encode(secrets.token_bytes(16)).decode().rstrip("=")
@@ -45,31 +47,28 @@ class Auth:
             self.db.conn.execute("INSERT INTO pair_codes(code_hash, expires_at, used) VALUES (?,?,0)",
                                  (_h(code), exp))
             self.db.conn.commit()
-        self._fails = []
-        self._locked = False
+            self._fails = []
+            self._locked = False
         return code, exp
-
-    def _fail(self, reason: str):
-        self._fails.append(self.clock())
-        raise PairError(reason)
 
     def pair(self, code: str, device_name: str, device_id: str | None) -> tuple[str, str]:
         now = self.clock()
-        self._fails = [t for t in self._fails if now - t < FAIL_WINDOW]
-        if self._locked or len(self._fails) >= MAX_FAILS:
-            self._locked = True
-            raise PairError("locked")
+        ch = _h((code or "").strip().upper())
         token = base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip("=")
-        did = device_id if device_id and _ID_RE.match(device_id) else secrets.token_hex(6)
+        did = device_id if device_id and _ID_RE.fullmatch(device_id) else secrets.token_hex(6)
         with self.db.lock:
-            row = self.db.conn.execute("SELECT expires_at, used FROM pair_codes WHERE code_hash=?",
-                                       (_h((code or "").strip().upper()),)).fetchone()
-            if row is None or row["used"]:
-                self._fail("invalid")
-            if row["expires_at"] < now:
-                self._fail("expired")
-            self.db.conn.execute("UPDATE pair_codes SET used=1 WHERE code_hash=?",
-                                 (_h((code or "").strip().upper()),))
+            self._fails = [t for t in self._fails if now - t < FAIL_WINDOW]
+            if self._locked or len(self._fails) >= MAX_FAILS:
+                self._locked = True
+                raise PairError("locked")
+            cur = self.db.conn.execute(
+                "UPDATE pair_codes SET used=1 WHERE code_hash=? AND used=0 AND expires_at>=?", (ch, now))
+            if cur.rowcount != 1:
+                row = self.db.conn.execute("SELECT expires_at, used FROM pair_codes WHERE code_hash=?",
+                                           (ch,)).fetchone()
+                self._fails.append(now)
+                self.db.conn.commit()
+                raise PairError("expired" if row and not row["used"] else "invalid")
             self.db.conn.execute(
                 "INSERT INTO devices(id, name, token_hash, created_at, last_seen, revoked) VALUES (?,?,?,?,?,0) "
                 "ON CONFLICT(id) DO UPDATE SET name=excluded.name, token_hash=excluded.token_hash, "
@@ -85,8 +84,11 @@ class Auth:
         with self.db.lock:
             for r in self.db.conn.execute("SELECT id, token_hash FROM devices WHERE token_hash=? AND revoked=0", (th,)):
                 if hmac.compare_digest(r["token_hash"], th):
-                    self.db.conn.execute("UPDATE devices SET last_seen=? WHERE id=?", (_now_iso(), r["id"]))
-                    self.db.conn.commit()
+                    t = self.clock()
+                    if t - self._seen.get(r["id"], -1e18) >= SEEN_THROTTLE:
+                        self._seen[r["id"]] = t
+                        self.db.conn.execute("UPDATE devices SET last_seen=? WHERE id=?", (_now_iso(), r["id"]))
+                        self.db.conn.commit()
                     return r["id"]
         return None
 

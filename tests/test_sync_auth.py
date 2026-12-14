@@ -105,3 +105,29 @@ def test_revoke(tmp_path):
     did, tok = a.pair(a.new_pair_code()[0], "a", None)
     a.revoke(did)
     assert a.verify(tok) is None and a.devices()[0]["revoked"]
+
+
+def test_device_id_newline_rejected(tmp_path):
+    a, _, _ = _auth(tmp_path)
+    did, _ = a.pair(a.new_pair_code()[0], "a", "abcdef012345\n")
+    assert did != "abcdef012345\n" and len(did) == 12
+
+
+def test_cert_garbage_regenerated(tmp_path):
+    c, k, f1 = ensure_cert(tmp_path)
+    c.write_text("garbage")
+    _, _, f2 = ensure_cert(tmp_path)
+    assert f2 != f1 and ensure_cert(tmp_path)[2] == f2
+
+
+def test_cert_mismatch_regenerated_and_mode(tmp_path):
+    c, k, f1 = ensure_cert(tmp_path)
+    other = tmp_path / "o"
+    c2, k2, _ = ensure_cert(other)
+    k.write_bytes(k2.read_bytes())
+    k.chmod(0o644)
+    _, _, f2 = ensure_cert(tmp_path)
+    assert f2 != f1 and stat.S_IMODE(k.stat().st_mode) == 0o600
+    k.chmod(0o644)
+    ensure_cert(tmp_path)
+    assert stat.S_IMODE(k.stat().st_mode) == 0o600
