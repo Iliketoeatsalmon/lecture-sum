@@ -35,8 +35,9 @@ def test_job_changes_and_updated_at(tmp_path):
 
 def test_pin_logs_job_upsert(tmp_path):
     db, _ = _setup(tmp_path)
-    db.add_pin("jx", 1.0)
-    assert _changes(db) == [("job", "jx", "upsert")]
+    j = db.create_job(title="a", type="lecture", course=None, lang="en", audio_path=None)
+    db.add_pin(j.id, 1.0)
+    assert _changes(db) == [("job", j.id, "upsert")] * 2
 
 
 def test_course_and_document(tmp_path):
@@ -69,3 +70,28 @@ def test_old_db_migrates(tmp_path):
     db = DB(p)
     Catalog(db); schema.install(db)
     assert db.get("o").updated_at == "2020-01-01T00:00:00"
+
+
+def test_delete_job_with_pin_no_trailing_upsert(tmp_path):
+    db, _ = _setup(tmp_path)
+    j = db.create_job(title="a", type="lecture", course=None, lang="en", audio_path=None)
+    db.add_pin(j.id, 1.0)
+    db.delete(j.id)
+    assert _changes(db)[-1] == ("job", j.id, "delete")
+
+
+def test_recover_bumps_updated_at(tmp_path):
+    db, _ = _setup(tmp_path)
+    j = db.create_job(title="a", type="lecture", course=None, lang="en", audio_path=None, status="recording")
+    db.recover()
+    assert db.get(j.id).updated_at > j.updated_at
+
+
+def test_install_on_old_db_with_catalog_tables(tmp_path):
+    p = tmp_path / "o.db"
+    db = DB(p); Catalog(db)
+    db.conn.execute("INSERT INTO courses VALUES ('c1','n','red','x','x',0)"); db.conn.commit()
+    db2 = DB(p); Catalog(db2)
+    schema.install(db2); schema.install(db2)
+    db2.conn.execute("UPDATE courses SET name='z'")
+    assert _changes(db2) == [("course", "c1", "upsert")]

@@ -22,10 +22,13 @@ CREATE TABLE IF NOT EXISTS pair_codes (
 _NOW = "strftime('%Y-%m-%dT%H:%M:%f','now','localtime')"
 
 
-def _trigger(table: str, event: str, entity: str, op: str, ref: str, id_expr: str) -> str:
+def _trigger(table: str, event: str, entity: str, op: str, ref: str, id_expr: str, when: str = "") -> str:
     id_expr = id_expr.replace("{r}", ref)
-    return (f"CREATE TRIGGER IF NOT EXISTS sync_{table}_{event.lower()} AFTER {event} ON {table} BEGIN "
+    return (f"CREATE TRIGGER IF NOT EXISTS sync_{table}_{event.lower()} AFTER {event} ON {table} {when} BEGIN "
             f"INSERT INTO changes(entity, entity_id, op, at) VALUES ('{entity}', {id_expr}, '{op}', {_NOW}); END;")
+
+
+_PIN_WHEN = "WHEN EXISTS (SELECT 1 FROM jobs WHERE id = {r}.job_id)"
 
 
 def _triggers() -> list[str]:
@@ -35,8 +38,8 @@ def _triggers() -> list[str]:
         out.append(_trigger(table, "INSERT", entity, "upsert", "NEW", idx))
         out.append(_trigger(table, "UPDATE", entity, "upsert", "NEW", idx))
         out.append(_trigger(table, "DELETE", entity, "delete", "OLD", idx))
-    out.append(_trigger("pins", "INSERT", "job", "upsert", "NEW", "{r}.job_id"))
-    out.append(_trigger("pins", "DELETE", "job", "upsert", "OLD", "{r}.job_id"))
+    out.append(_trigger("pins", "INSERT", "job", "upsert", "NEW", "{r}.job_id", _PIN_WHEN.replace("{r}", "NEW")))
+    out.append(_trigger("pins", "DELETE", "job", "upsert", "OLD", "{r}.job_id", _PIN_WHEN.replace("{r}", "OLD")))
     return out
 
 
@@ -44,6 +47,8 @@ def install(db) -> None:
     """Idempotent. Call after catalog setup so courses/documents exist."""
     with db.lock:
         db.conn.executescript(TABLES)
+        db.conn.execute("DROP TRIGGER IF EXISTS sync_pins_insert")
+        db.conn.execute("DROP TRIGGER IF EXISTS sync_pins_delete")
         for t in _triggers():
             db.conn.execute(t)
         db.conn.commit()

@@ -19,8 +19,8 @@ from .api_courses import make_router as courses_router
 from .api_docs import make_router as docs_router
 from .api_jobs import make_router
 from .catalog import Catalog
-from .sync import schema as sync_schema
 from .db import DB
+from .sync import schema as sync_schema
 from .worker import Worker
 
 

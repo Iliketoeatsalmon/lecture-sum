@@ -153,12 +153,16 @@ class DB:
             ).fetchone()
             return self._to_job(row) if row else None
 
+    @staticmethod
+    def _now() -> str:
+        return datetime.now().isoformat(timespec="microseconds")
+
     def recover(self) -> None:
         with self._lock:
             self._conn.execute(
-                "UPDATE jobs SET status = 'queued', progress = 0 WHERE status IN ('transcribing', 'summarizing')"
-            )
-            self._conn.execute("UPDATE jobs SET status = 'interrupted' WHERE status = 'recording'")
+                "UPDATE jobs SET status = 'queued', progress = 0, updated_at = ? WHERE status IN ('transcribing', 'summarizing')",
+                (self._now(),))
+            self._conn.execute("UPDATE jobs SET status = 'interrupted', updated_at = ? WHERE status = 'recording'", (self._now(),))
             self._conn.commit()
 
     def add_pin(self, job_id, t_seconds: float, label: str = "") -> None:
