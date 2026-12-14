@@ -54,7 +54,7 @@ export function jobRow(job) {
 }
 
 function openSheet(file, state) {
-  const courses = (state.settings.courses || []).map((c) => c.name);
+  const courses = ((state.settings && state.settings.courses) || []).map((c) => c.name);
   const names = [...new Set([...courses, ...(state.suggest || [])])];
   const base = file.name.replace(/\.[^.]+$/, '');
   const sc = document.createElement('div');
@@ -71,7 +71,7 @@ function openSheet(file, state) {
   document.body.appendChild(sc);
   const f = sc.querySelector('form');
   f.title.value = base;
-  f.lang.value = state.settings.default_lang || 'auto';
+  f.lang.value = (state.settings && state.settings.default_lang) || 'auto';
   const close = () => sc.remove();
   sc.querySelector('[data-x]').onclick = close;
   const err = sc.querySelector('.err'), prog = sc.querySelector('.prog');

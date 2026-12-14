@@ -10,7 +10,7 @@
 .drop .ic{width:46px;height:46px;border-radius:14px;background:var(--accbg);display:grid;place-items:center;color:var(--acc1)}
 .drop .ic svg{width:22px;height:22px}
 .drop b{color:var(--ink);font-size:14px}
-.recc{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+.recc{padding-top:26px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
 .rb{all:unset;cursor:pointer;width:70px;height:70px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ff6b61,#e0261c);box-shadow:0 0 0 8px rgba(255,69,58,.14),0 12px 24px -8px rgba(224,38,28,.7);display:grid;place-items:center}
 .rb i{width:22px;height:22px;border-radius:50%;background:#fff}
 .tm{font:600 22px ui-monospace,"SF Mono",monospace}

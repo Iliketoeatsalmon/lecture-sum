@@ -1,6 +1,7 @@
 import { api } from './api.js';
 import { icons } from './icons.js';
 import { renderHome } from './views/home.js';
+import { renderJob } from './views/job.js';
 
 export const state = { status: null, settings: null, jobs: [], suggest: [] };
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -33,8 +34,13 @@ export const views = {
   history: soon('ประวัติทั้งหมด'), job: soon('รายละเอียดงาน'),
   settings: soon('ตั้งค่า'), welcome: soon('ยินดีต้อนรับ'),
 };
+views.job = renderJob;
+export const safeColor = (c, fb = '#8b5cf6') => (/^#[0-9a-f]{3,8}$/i.test(c || '') ? c : fb);
 export function navigate(h) { location.hash = h; }
 
+// A view may return { update(state), destroy() }. update() is called on SSE
+// instead of re-rendering; destroy() on any re-render or route change.
+let current = null;
 function route() {
   const r = parseHash();
   const name = r.parts[0] || 'home';
@@ -46,6 +52,8 @@ function route() {
 function renderMain() {
   const m = $('main');
   const st = state.status;
+  if (current && current.destroy) { try { current.destroy(); } catch (e) { /* ignore */ } }
+  current = null;
   m.innerHTML = '';
   if (st && st.claude && st.claude.ok === false) {
     const b = document.createElement('div');
@@ -61,8 +69,9 @@ function renderMain() {
   v.style.cssText = 'display:flex;flex-direction:column;gap:16px;flex:1;min-height:0';
   m.appendChild(v);
   const name = state.route.name;
-  if (name === 'home') renderHome(v, state);
-  else (views[name] || soon('ไม่พบหน้านี้'))(v, state);
+  const fn = name === 'home' ? renderHome : (views[name] || soon('ไม่พบหน้านี้'));
+  const inst = fn(v, state);
+  current = inst && typeof inst === 'object' && typeof inst.then !== 'function' ? inst : null;
 }
 
 // ---- theme
@@ -93,7 +102,7 @@ function renderSide() {
   h += `<div class="nv dis">${icons.cards}ทวนสอบ (Flashcard)<span class="n">เร็วๆ นี้</span></div>`;
   if (courses.length) {
     h += '<div class="grp">วิชา</div>';
-    for (const c of courses) h += `<a class="nv ${cq === c.name ? 'on' : ''}" href="#/history?course=${encodeURIComponent(c.name)}"><span class="cd" style="background:${esc(c.color || '#8b5cf6')}"></span>${esc(c.name)}</a>`;
+    for (const c of courses) h += `<a class="nv ${cq === c.name ? 'on' : ''}" href="#/history?course=${encodeURIComponent(c.name)}"><span class="cd" style="background:${safeColor(c.color)}"></span>${esc(c.name)}</a>`;
   }
   h += '<div class="sp"></div>';
   if (s) {
@@ -111,6 +120,7 @@ function renderSide() {
 }
 
 async function setTheme(t) {
+  if (!state.settings) return;
   state.settings.theme = t;
   applyTheme(); renderSide();
   try { await api.put('/api/settings', { theme: t }); } catch (e) { toast(e.detail, 'err'); }
@@ -135,7 +145,8 @@ function onChange() {
     await refreshAll();
     renderSide();
     // don't wipe the page while the user is typing in a sheet
-    if (!document.querySelector('.scrim')) renderMain();
+    if (current && current.update) current.update(state);
+    else if (!document.querySelector('.scrim')) renderMain();
   }, 200);
 }
 

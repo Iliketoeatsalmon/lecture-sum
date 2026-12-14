@@ -1,4 +1,10 @@
 // Thin fetch wrapper. Errors throw {status, detail}.
+function detailText(d, fb) {
+  if (typeof d === 'string' && d) return d;
+  if (Array.isArray(d)) return d.map((x) => (x && x.msg) || (typeof x === 'string' ? x : JSON.stringify(x))).join('; ');
+  if (d && typeof d === 'object') return d.msg || d.message || JSON.stringify(d);
+  return fb;
+}
 async function req(method, path, body) {
   const opt = { method, headers: {} };
   if (body instanceof FormData) opt.body = body;
@@ -8,7 +14,7 @@ async function req(method, path, body) {
   catch (e) { throw { status: 0, detail: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' }; }
   let data = null;
   try { data = await res.json(); } catch (e) { /* empty body */ }
-  if (!res.ok) throw { status: res.status, detail: (data && data.detail) || res.statusText };
+  if (!res.ok) throw { status: res.status, detail: detailText(data && data.detail, res.statusText) };
   return data;
 }
 
@@ -24,6 +30,7 @@ export const api = {
     const open = () => {
       if (closed) return;
       es = new EventSource('/api/events');
+      es.onopen = () => { delay = 500; onChange({}); };
       es.onmessage = (m) => { delay = 500; try { onChange(JSON.parse(m.data)); } catch (e) { onChange({}); } };
       es.onerror = () => { es.close(); setTimeout(open, delay); delay = Math.min(delay * 2, 10000); };
     };
@@ -42,7 +49,7 @@ export function upload(path, form, onProgress) {
     x.onload = () => {
       let d = null; try { d = JSON.parse(x.responseText); } catch (e) { /* ignore */ }
       if (x.status >= 200 && x.status < 300) resolve(d);
-      else reject({ status: x.status, detail: (d && d.detail) || 'ผิดพลาด' });
+      else reject({ status: x.status, detail: detailText(d && d.detail, 'ผิดพลาด') });
     };
     x.send(form);
   });
