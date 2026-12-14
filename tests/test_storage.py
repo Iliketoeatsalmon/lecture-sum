@@ -31,3 +31,9 @@ def test_move_all(tmp_path):
     m = storage.move_all([str(a)], str(tmp_path / "new"), seen.append)
     new = Path(m[str(a)])
     assert new.read_bytes() == b"x" and not a.exists() and new.parent.name == a.parent.name and seen
+
+
+def test_is_reachable_empty_and_none(tmp_path):
+    assert storage.is_reachable(None) is False
+    assert storage.is_reachable("") is False
+    assert storage.is_reachable(str(tmp_path)) is True

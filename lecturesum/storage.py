@@ -104,7 +104,7 @@ def import_file(src: Path, audio_dir: str, job_id: str) -> Path:
 
 
 def is_reachable(path: str | None) -> bool:
-    return path is not None and Path(path).exists()
+    return bool(path) and Path(path).exists()
 
 
 def move_all(paths: list[str], new_dir: str, on_progress) -> dict[str, str]:
