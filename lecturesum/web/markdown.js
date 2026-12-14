@@ -19,6 +19,9 @@ function sanitize(root) {
       const v = (n.getAttribute('src') || '').trim().toLowerCase();
       if (/^[a-z][a-z0-9+.-]*:/.test(v) ? !v.startsWith('https:') : v.startsWith('//')) n.removeAttribute('src');
     }
+    if (n.tagName === 'DETAILS' || n.tagName === 'SUMMARY') {
+      for (const a of [...n.attributes]) if (a.name.toLowerCase() !== 'open') n.removeAttribute(a.name);
+    }
     if (n.tagName === 'A') { n.setAttribute('rel', 'noopener noreferrer'); n.setAttribute('target', '_blank'); }
   });
 }
@@ -61,10 +64,22 @@ function linkTimestamps(root) {
 }
 
 // Raw HTML in the markdown source is shown as text, never parsed (in addition to sanitize()).
-function escapingRenderer() {
+// allowDetails: bare <details>/<summary> tags (no attributes except `open`) pass through.
+function escapingRenderer(allowDetails = false) {
   const r = new window.marked.Renderer();
   const escHtml = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  r.html = (arg) => escHtml(typeof arg === 'string' ? arg : (arg && (arg.text || arg.raw)) || '');
+  const OK = /<(\/?)(details|summary)(\s+open)?\s*>/gi;
+  r.html = (arg) => {
+    const t = typeof arg === 'string' ? arg : (arg && (arg.text || arg.raw)) || '';
+    if (!allowDetails) return escHtml(t);
+    let out = '', last = 0, m;
+    OK.lastIndex = 0;
+    while ((m = OK.exec(t))) {
+      out += escHtml(t.slice(last, m.index)) + `<${m[1]}${m[2].toLowerCase()}${m[3] ? ' open' : ''}>`;
+      last = m.index + m[0].length;
+    }
+    return out + escHtml(t.slice(last));
+  };
   return r;
 }
 
@@ -81,6 +96,56 @@ export function renderSummary(md, onSeek) {
   box.addEventListener('click', (e) => {
     const b = e.target.closest && e.target.closest('button.ts');
     if (b) onSeek(Number(b.dataset.t));
+  });
+  return box;
+}
+
+// Study pack: like renderSummary, but [p.N] / [p.N–M] become page-jump buttons.
+const PG_RE = /\[p\.\s*(\d{1,4})(?:\s*[–-]\s*(\d{1,4}))?\s*\]/gi;
+
+function linkPages(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode(n) {
+      for (let p = n.parentNode; p && p !== root; p = p.parentNode) if (SKIP.has(p.nodeName)) return NodeFilter.FILTER_REJECT;
+      return NodeFilter.FILTER_ACCEPT;
+    },
+  });
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const n of nodes) {
+    const text = n.nodeValue;
+    PG_RE.lastIndex = 0;
+    if (!PG_RE.test(text)) continue;
+    PG_RE.lastIndex = 0;
+    const frag = document.createDocumentFragment();
+    let last = 0, m;
+    while ((m = PG_RE.exec(text))) {
+      if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+      const b = document.createElement('button');
+      b.className = 'pg';
+      b.dataset.p = String(+m[1]);
+      b.textContent = m[2] ? `p.${+m[1]}–${+m[2]}` : `p.${+m[1]}`;
+      frag.appendChild(b);
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+    n.parentNode.replaceChild(frag, n);
+  }
+}
+
+export function renderPack(md, onPage) {
+  const box = document.createElement('div');
+  box.className = 'md pack';
+  if (!window.marked) { box.style.whiteSpace = 'pre-wrap'; box.textContent = md || ''; return box; }
+  const html = window.marked.parse(md || '', { mangle: false, headerIds: false, renderer: escapingRenderer(true) });
+  const tpl = document.createElement('template');
+  tpl.innerHTML = html;
+  sanitize(tpl.content);
+  linkPages(tpl.content);
+  box.appendChild(tpl.content);
+  box.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('button.pg');
+    if (b) onPage(Number(b.dataset.p));
   });
   return box;
 }

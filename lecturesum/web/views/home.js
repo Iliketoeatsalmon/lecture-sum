@@ -149,15 +149,23 @@ function heroCards(state) {
   return wrap;
 }
 
-function paintActive(act, state) {
+function paintActive(act, state, docs = []) {
   const busy = state.jobs.filter((j) => STEP[j.status]);
   act.innerHTML = '<h3>⚙️ กำลังทำ</h3>';
-  if (!busy.length) act.insertAdjacentHTML('beforeend', '<div class="empty">ไม่มีงานค้าง ✨</div>');
+  if (!busy.length && !docs.length) act.insertAdjacentHTML('beforeend', '<div class="empty">ไม่มีงานค้าง ✨</div>');
   for (const j of busy) {
     const pct = Math.round((j.progress || 0) * 100);
     const d = document.createElement('div');
     d.className = 'act';
     d.innerHTML = `<div class="t">${esc(j.title)}</div><div class="m">${STEP[j.status]}${j.status === 'transcribing' ? ` ${pct}%` : ''}</div><div class="prog"><i style="width:${j.status === 'queued' ? 0 : pct}%"></i></div>`;
+    act.appendChild(d);
+  }
+  for (const x of docs) {
+    const d = document.createElement('a');
+    d.className = 'act';
+    d.href = `#/doc/${encodeURIComponent(x.id)}`;
+    d.style.cssText = 'display:block;text-decoration:none;color:inherit';
+    d.innerHTML = `<div class="t">${esc(x.title)}</div><div class="m"><span class="spin"></span> กำลังสรุปสไลด์</div>`;
     act.appendChild(d);
   }
 }
@@ -184,8 +192,10 @@ export function renderHome(el, state) {
   el.appendChild(card);
   const rc = mountRecordCard(hero.querySelector('#recslot'));
   const act = hero.querySelector('#active');
-  const paint = (s) => { paintActive(act, s); paintRecent(card, s); };
-  paint(state);
+  let docs = [], dead = false;
+  const paint = (s) => { paintActive(act, s, docs); paintRecent(card, s); };
+  const loadDocs = (s) => api.get('/api/documents?pack_status=queued,working').then((d) => { if (!dead) { docs = d; paintActive(act, s, docs); } }).catch(() => {});
+  paint(state); loadDocs(state);
   if (!state.suggest.length) api.get('/api/courses/suggest').then((s) => { state.suggest = s; }).catch(() => {});
-  return { update: paint, destroy: () => rc.destroy() };
+  return { update: (s) => { paint(s); loadDocs(s); }, destroy: () => { dead = true; rc.destroy(); } };
 }

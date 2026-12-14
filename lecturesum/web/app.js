@@ -7,6 +7,7 @@ import { renderSettings } from './views/settings.js';
 import { renderWelcome } from './views/welcome.js';
 import { renderHistory } from './views/history.js';
 import { renderCourse } from './views/course.js';
+import { renderDoc } from './views/doc.js';
 import { newCourseSheet } from './courses.js';
 import { toggleRecording, pinNow, isRecording, formOpen, mountRecPill } from './rec-ui.js';
 
@@ -38,7 +39,7 @@ function parseHash() {
 const soon = (title) => (el) => { el.innerHTML = `<div class="soon"><b>${esc(title)}</b><br>เร็วๆ นี้</div>`; };
 export const views = {
   job: renderJob, record: renderRecord, settings: renderSettings, welcome: renderWelcome, history: renderHistory, course: renderCourse,
-  doc: (el) => soon('สไลด์')(el), // placeholder until the doc view lands
+  doc: renderDoc,
 };
 export const safeColor = (c, fb = '#8b5cf6') => (/^#[0-9a-f]{3,8}$/i.test(c || '') ? c : fb);
 export function navigate(h) { location.hash = h; }

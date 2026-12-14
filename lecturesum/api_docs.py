@@ -88,8 +88,8 @@ def make_router(catalog: Catalog, worker=None) -> APIRouter:
             _unlink(tmp.name)
 
     @r.get("/documents")
-    def list_docs(course_id: str | None = None):
-        return [dd(d) for d in catalog.documents(course_id)]
+    def list_docs(course_id: str | None = None, pack_status: str | None = None):
+        return [dd(d) for d in catalog.documents(course_id, pack_status)]
 
     @r.get("/documents/{doc_id}")
     def detail(doc_id: str):

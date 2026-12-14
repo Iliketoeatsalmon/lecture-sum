@@ -38,7 +38,7 @@ const modelLine = (m) => {
 
 export function renderSettings(el) {
   el.innerHTML = '<div class="loading">กำลังโหลด…</div>';
-  let timer = null, dead = false, cfg = null, st = null, courses = [], pickColor = COLORS[0];
+  let timer = null, dead = false, cfg = null, st = null, courses = [], archived = [], pickColor = COLORS[0];
   const $ = (s) => el.querySelector(s);
 
   async function save(patch, msg = 'บันทึกแล้ว') {
@@ -80,13 +80,17 @@ export function renderSettings(el) {
       inp.onblur = go; inp.onkeydown = (e) => { if (e.key === 'Enter') inp.blur(); };
     });
     box.querySelectorAll('.x').forEach((b) => { b.onclick = () => archiveCourse(courses[+b.dataset.i]); });
+    const ab = $('#archived');
+    ab.hidden = !archived.length;
+    ab.innerHTML = archived.length ? `<summary>🗄 คลังวิชา (${archived.length})</summary>` + archived.map((c, i) => `<div class="crs arch"><span class="cd" style="background:${safeColor(c.color)}"></span><span class="nm">${esc(c.name)}</span><button class="btn sm" data-i="${i}">กู้คืน</button></div>`).join('') : '';
+    ab.querySelectorAll('button[data-i]').forEach((b) => { b.onclick = () => patchCourse(archived[+b.dataset.i], { archived: false }); });
     $('#chips').innerHTML = sug.length ? 'แนะนำจาก vault: ' + sug.map((n) => `<button class="chip" data-n="${esc(n)}">+ ${esc(n)}</button>`).join('') : '';
     $('#chips').querySelectorAll('.chip').forEach((b) => { b.onclick = () => addCourse(b.dataset.n); });
     $('#swatches').innerHTML = swatchesHtml(pickColor);
     bindSwatches($('#swatches'), (c) => { pickColor = c; paintCourses(); });
   }
   async function loadCourses() {
-    try { courses = await api.get('/api/courses'); } catch (e) { return; }
+    try { const all = await api.get('/api/courses?include_archived=1'); courses = all.filter((c) => !c.archived); archived = all.filter((c) => c.archived); } catch (e) { return; }
     if (!dead && $('#courses')) paintCourses();
   }
   async function patchCourse(c, body) {
@@ -145,7 +149,7 @@ export function renderSettings(el) {
       <select id="lang"><option value="auto">ตรวจเอง</option><option value="en">English</option><option value="th">ไทย</option></select></section>
     <section class="card"><h3>🎨 ธีม</h3><div class="sw" id="theme">
       ${[['auto', 'ตามเครื่อง'], ['light', 'สว่าง'], ['dark', 'มืด']].map(([k, l]) => `<button data-t="${k}" class="${(cfg.theme || 'auto') === k ? 'on' : ''}">${l}</button>`).join('')}</div></section>
-    <section class="card wide"><h3>🎓 วิชา</h3><div id="courses"></div>
+    <section class="card wide"><h3>🎓 วิชา</h3><div id="courses"></div><details id="archived" hidden></details>
       <div class="frow"><input id="cname" placeholder="ชื่อวิชา"><button class="btn" id="cadd">เพิ่ม</button></div>
       <div class="swatches" id="swatches"></div><div class="chips" id="chips"></div></section>
     <section class="card"><h3>🤖 Claude</h3><div class="stat" id="st-claude"></div>

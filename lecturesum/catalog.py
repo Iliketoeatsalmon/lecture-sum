@@ -144,7 +144,7 @@ class Catalog:
             self._conn.commit()
             return self._get_course(cid)
 
-    def update_course(self, course_id, *, name=None, color=None) -> Course:
+    def update_course(self, course_id, *, name=None, color=None, archived=None) -> Course:
         with self._lock:
             if self._get_course(course_id) is None:
                 raise KeyError(course_id)
@@ -161,6 +161,8 @@ class Catalog:
                         " OR (course_id IS NULL AND course = ?)", (name, course_id, course_id, old))
                 if color is not None:
                     self._conn.execute("UPDATE courses SET color = ? WHERE id = ?", (color, course_id))
+                if archived is not None:
+                    self._conn.execute("UPDATE courses SET archived = ? WHERE id = ?", (int(bool(archived)), course_id))
                 self._conn.execute("UPDATE courses SET updated_at = ? WHERE id = ?", (_now(), course_id))
                 self._conn.commit()
             except sqlite3.IntegrityError:
@@ -209,11 +211,17 @@ class Catalog:
         with self._lock:
             return self._get_doc(doc_id)
 
-    def documents(self, course_id=None) -> list[Document]:
+    def documents(self, course_id=None, pack_status=None) -> list[Document]:
         sql = f"SELECT {_DOC_LIST_COLS} FROM documents"
         args: list = []
+        conds = []
         if course_id is not None:
-            sql += " WHERE course_id = ?"; args.append(course_id)
+            conds.append("course_id = ?"); args.append(course_id)
+        if pack_status:
+            ps = [x for x in str(pack_status).split(",") if x]
+            conds.append(f"pack_status IN ({','.join('?' * len(ps))})"); args += ps
+        if conds:
+            sql += " WHERE " + " AND ".join(conds)
         sql += " ORDER BY created_at DESC, rowid DESC"
         with self._lock:
             return [Document(**dict(r)) for r in self._conn.execute(sql, args)]

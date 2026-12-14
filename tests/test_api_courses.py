@@ -91,3 +91,27 @@ def test_catalog_normalise_rename_orphans_and_case(tmp_path):
     assert j.course == "Z" and j.course_id == a.id
     cat.migrate([{"name": "  "}, {"name": "q   r"}])
     assert [x.name for x in cat.courses()] == ["Z", "q r"]
+
+
+def test_include_archived_and_restore(client):
+    c, _ = client
+    a = c.post("/api/courses", json={"name": "A"}).json()
+    imp(c, course_id=a["id"])
+    assert c.delete(f"/api/courses/{a['id']}?archive=1").status_code == 200
+    assert c.get("/api/courses").json() == []
+    allc = c.get("/api/courses?include_archived=1").json()
+    assert [x["name"] for x in allc] == ["A"] and allc[0]["archived"] is True
+    assert c.patch(f"/api/courses/{a['id']}", json={"archived": "x"}).status_code == 422
+    r = c.patch(f"/api/courses/{a['id']}", json={"archived": False})
+    assert r.status_code == 200 and r.json()["archived"] is False
+    assert [x["name"] for x in c.get("/api/courses").json()] == ["A"]
+
+
+def test_documents_pack_status_filter(tmp_path):
+    from lecturesum.catalog import Catalog
+    cat = Catalog(DB(tmp_path / "f.db"))
+    k = cat.create_course("K")
+    for i, st in enumerate(["none", "queued", "working", "done"]):
+        d = cat.create_document(course_id=k.id, title=str(i), filename="f.pdf", path="/x", pages=1, size=1, sha256=str(i))
+        cat.update_document(d.id, pack_status=st)
+    assert sorted(d.title for d in cat.documents(pack_status="queued,working")) == ["1", "2"]

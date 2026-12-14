@@ -54,9 +54,9 @@ def make_router(db: DB, catalog: Catalog) -> APIRouter:
         return c
 
     @r.get("")
-    def list_courses():
+    def list_courses(include_archived: int = 0):
         counts = catalog.counts()
-        return [course_dict(c, counts) for c in catalog.courses()]
+        return [course_dict(c, counts) for c in catalog.courses(include_archived=bool(include_archived))]
 
     @r.post("", status_code=201)
     def create(body: dict):
@@ -79,8 +79,11 @@ def make_router(db: DB, catalog: Catalog) -> APIRouter:
     def patch(cid: str, body: dict):
         need(cid)
         name = _check(body.get("name"), body.get("color"), need_name=False)
+        arch = body.get("archived")
+        if arch is not None and not isinstance(arch, bool):
+            raise HTTPException(422, "archived ไม่ถูกต้อง")
         try:
-            c = catalog.update_course(cid, name=name, color=body.get("color"))
+            c = catalog.update_course(cid, name=name, color=body.get("color"), archived=arch)
         except ValueError:
             raise HTTPException(409, "มีวิชานี้แล้ว") from None
         return course_dict(c, catalog.counts())
