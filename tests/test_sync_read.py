@@ -1,3 +1,4 @@
+import re
 import threading
 import time
 
@@ -163,7 +164,7 @@ def test_every_route_requires_auth(env):
         if not p.startswith("/sync/v1/") or p.endswith(("/hello", "/pair")):
             continue
         for m in rt.methods - {"HEAD", "OPTIONS"}:
-            r = anon.request(m, p.replace("{job_id}", "x").replace("{doc_id}", "x"))
+            r = anon.request(m, re.sub(r"\{page\}", "1", re.sub(r"\{\w+\}", "x", p)))
             assert r.status_code == 401 and r.headers["www-authenticate"] == "Bearer", p
             n += 1
     assert n >= 6

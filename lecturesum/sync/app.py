@@ -4,7 +4,7 @@ from __future__ import annotations
 from fastapi import Depends, FastAPI, Header
 from fastapi.responses import JSONResponse
 
-from . import api_read
+from . import api_read, api_write, uploads
 from .auth import PairError
 
 
@@ -41,5 +41,7 @@ def create_sync_app(db, catalog, worker, auth, fingerprint) -> FastAPI:
             return JSONResponse({"detail": reason}, status_code=423 if reason == "locked" else 401)
         return {"device_id": did, "token": token}
 
+    uploads.sweep_uploads(48)
     app.include_router(api_read.make_router(db, catalog), dependencies=[Depends(require)])
+    app.include_router(api_write.make_router(db, catalog, worker, require), dependencies=[Depends(require)])
     return app
