@@ -31,3 +31,4 @@
 .cdb{all:unset;cursor:pointer}
 .crs .cn-in{flex:1;background:transparent!important;border-color:transparent!important}
 .crs .cn-in:hover,.crs .cn-in:focus{border-color:var(--line)!important}
+.btn.sm{padding:5px 9px;font-size:12px}

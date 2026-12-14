@@ -28,27 +28,37 @@ async function send(path, fd, onProg) {
 }
 
 function docCard(d, reload) {
-  const [cls, label] = PACK[d.pack_status] || PACK.none;
+  const st = PACK[d.pack_status] ? d.pack_status : 'none';
+  const [cls, label] = PACK[st];
   const el = document.createElement('div');
   el.className = 'dcard';
-  const busy = d.pack_status === 'queued' || d.pack_status === 'working';
+  const act = { none: '<button class="btn" data-pack>✨ สรุปสไลด์</button>',
+    queued: '<button class="btn" disabled><span class="spin"></span>กำลังสรุป…</button>',
+    working: '<button class="btn" disabled><span class="spin"></span>กำลังสรุป…</button>',
+    done: '<button class="btn cta" data-open>📖 เปิดชุดทบทวน</button><button class="btn sm" data-redo>สรุปใหม่</button>',
+    error: '<button class="btn" data-pack>ลองใหม่</button>' }[st];
   el.innerHTML = `<div class="dic">📄</div><div class="tx"><div class="t">${esc(d.title)}</div>
     <div class="m">${esc([`${d.pages || 0} หน้า`, fmtDate(d.created_at)].filter(Boolean).join(' · '))}</div></div>
-    <span class="pill ${cls}">${label}</span>
-    <button class="btn" data-pack ${busy ? 'disabled' : ''}>✨ สรุปสไลด์</button>`;
-  el.onclick = () => navigate(`#/doc/${encodeURIComponent(d.id)}`);
-  const b = el.querySelector('[data-pack]');
-  b.onclick = async (e) => {
-    e.stopPropagation();
-    b.disabled = true;
+    <span class="pill ${cls}">${label}</span>${act}`;
+  if (st === 'error' && d.pack_error) el.querySelector('.pill').title = d.pack_error;
+  const go = () => navigate(`#/doc/${encodeURIComponent(d.id)}`);
+  el.onclick = go;
+  const pack = async (btn) => {
+    btn.disabled = true;
     try { await api.post(`/api/documents/${encodeURIComponent(d.id)}/pack`); toast('ส่งเข้าคิวสรุปแล้ว', 'good'); reload(); window.LS.refresh(); }
-    catch (er) { toast(er.detail, 'err'); b.disabled = false; }
+    catch (er) { toast(er.detail, 'err'); btn.disabled = false; }
   };
+  const q = (sel, fn) => { const b = el.querySelector(sel); if (b) b.onclick = (e) => { e.stopPropagation(); fn(b); }; };
+  q('[data-pack]', pack);
+  q('[data-open]', go);
+  q('[data-redo]', async (b) => {
+    if (await ask('สรุปสไลด์ใหม่?', 'ชุดทบทวนเดิมจะถูกแทนที่ด้วยผลสรุปใหม่', [{ label: 'ยกเลิก', value: false }, { label: 'สรุปใหม่', value: true, cta: true }])) pack(b);
+  });
   return el;
 }
 
 export function renderCourse(el, state) {
-  const cid = state.route.arg;
+  const cid = decodeURIComponent(state.route.arg || '');
   let dead = false, course = null, tab = lsGet(`ls.coursetab.${cid}`) === 'docs' ? 'docs' : 'jobs', rc = null;
   el.classList.add('coursepage');
   el.innerHTML = '<div class="loading">กำลังโหลด…</div>';
@@ -69,12 +79,7 @@ export function renderCourse(el, state) {
     $('#cname').onkeydown = (e) => { if (e.key === 'Enter') e.target.blur(); else if (e.key === 'Escape') { e.target.value = course.name; e.target.blur(); } };
     $('#cdot').onclick = () => { const p = $('#swpop'); p.hidden = !p.hidden; if (!p.hidden) paintSw(); };
     $('#cmenu').onclick = removeCourse;
-    $('#arec').onclick = () => {
-      const slot = $('#recslot');
-      if (rc) rc.destroy();
-      slot.hidden = false; slot.innerHTML = '';
-      rc = mountRecordCard(slot, { preset: { course_id: course.id, course_name: course.name }, openForm: true });
-    };
+    $('#arec').onclick = openRec;
     $('#aimp').onclick = () => $('#fa').click();
     $('#fa').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) openSheet(f, state, { course_id: course.id, course_name: course.name }); };
     $('#apdf').onclick = () => $('#fp').click();
@@ -84,6 +89,13 @@ export function renderCourse(el, state) {
   }
 
   const $$ = (s) => el.querySelector(s);
+  function openRec() {
+    const slot = $$('#recslot');
+    if (!slot || !course) return;
+    if (rc) rc.destroy();
+    slot.hidden = false; slot.innerHTML = '';
+    rc = mountRecordCard(slot, { preset: { course_id: course.id, course_name: course.name }, openForm: true });
+  }
   function paintHead() {
     if (!$$('#cdot')) return;
     $$('#cdot').style.background = safeColor(course.color);
@@ -116,6 +128,10 @@ export function renderCourse(el, state) {
     catch (e) {
       if (dead) return;
       if (e.status === 404) { el.innerHTML = '<div class="soon"><b>ไม่พบวิชานี้</b></div>'; return; }
+      if (!course) {
+        el.innerHTML = `<div class="soon"><b>โหลดไม่สำเร็จ</b><br>${esc(e.detail || '')}<br><button class="btn" id="retry">ลองอีกครั้ง</button></div>`;
+        el.querySelector('#retry').onclick = () => { el.innerHTML = '<div class="loading">กำลังโหลด…</div>'; load(); };
+      }
       return;
     }
     if (dead) return;
@@ -193,5 +209,5 @@ export function renderCourse(el, state) {
 
   load();
   // SSE: refresh the lists only; header input, record form and sheets are left alone.
-  return { update() { load(); }, destroy() { dead = true; if (rc) rc.destroy(); } };
+  return { update() { load(); }, openRec, destroy() { dead = true; if (rc) rc.destroy(); } };
 }

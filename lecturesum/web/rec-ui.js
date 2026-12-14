@@ -5,6 +5,7 @@ import { api } from './api.js';
 import { esc, toast } from './app.js';
 import { typeInfo } from './icons.js';
 import { askUseLocal } from './local-sheet.js';
+import { courseRec } from './app.js';
 
 const NBARS = 22;
 const R = { phase: 'idle', time: 0, hist: Array(NBARS).fill(0), backlog: 0, warn: false, retrying: false, error: null };
@@ -56,6 +57,7 @@ export function toggleRecording() {
   if (R.phase === 'recording') { recorder.stop(); return; }
   if (R.phase !== 'idle') return;
   if (formEl) { formEl.requestSubmit(); return; }
+  if (courseRec()) return; // course page: open its locked record form
   pendingOpen = true;
   const name = window.LS.state.route && window.LS.state.route.name;
   if (name === 'home' || name === 'record') tell('open'); else window.LS.navigate('#/');

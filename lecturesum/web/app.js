@@ -46,6 +46,8 @@ export function navigate(h) { location.hash = h; }
 // A view may return { update(state), destroy() }. update() is called on SSE
 // instead of re-rendering; destroy() on any re-render or route change.
 let current = null;
+let openRecHook = null;
+export const courseRec = () => { if (openRecHook) { openRecHook(); return true; } return false; };
 function route() {
   const r = parseHash();
   const name = r.parts[0] || 'home';
@@ -76,6 +78,7 @@ function renderMain() {
   const name = state.route.name;
   const fn = name === 'home' ? renderHome : (views[name] || soon('ไม่พบหน้านี้'));
   const inst = fn(v, state);
+  openRecHook = inst && inst.openRec ? inst.openRec : null;
   current = inst && typeof inst === 'object' && typeof inst.then !== 'function' ? inst : null;
 }
 
