@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="th" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lecture Sum — v3 Glass Dashboard</title>
+<style>
+:root{
+  --ink:#1d1d1f; --ink2:#5e5e66; --ink3:#9a9aa2;
+  --glass:rgba(255,255,255,.58); --glass2:rgba(255,255,255,.42); --line:rgba(255,255,255,.75); --hair:rgba(0,0,0,.07);
+  --wall:radial-gradient(900px 600px at 10% 0%,#b9c8ff,transparent 60%),radial-gradient(800px 600px at 100% 30%,#f3c4ea,transparent 60%),radial-gradient(900px 700px at 40% 100%,#ffe0bd,transparent 60%),#e8e6f3;
+  --acc1:#8b5cf6; --acc2:#3b82f6; --accbg:rgba(139,92,246,.14);
+  --red:#ff453a; --green:#30d158; --orange:#ff9f0a; --pink:#ff375f;
+  --shadow:0 40px 80px -30px rgba(40,20,80,.45);
+  --hl:rgba(139,92,246,.18);
+}
+:root[data-theme="dark"]{
+  --ink:#f5f5f7; --ink2:#b4b4bf; --ink3:#7c7c88;
+  --glass:rgba(28,26,40,.62); --glass2:rgba(44,40,62,.5); --line:rgba(255,255,255,.10); --hair:rgba(255,255,255,.07);
+  --wall:radial-gradient(900px 600px at 10% 0%,#2b2a7a,transparent 60%),radial-gradient(800px 600px at 100% 30%,#5b1f5e,transparent 60%),radial-gradient(900px 700px at 40% 100%,#6a3417,transparent 60%),#0d0b16;
+  --accbg:rgba(139,92,246,.24); --shadow:0 40px 80px -30px rgba(0,0,0,.9); --hl:rgba(139,92,246,.28);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",sans-serif;color:var(--ink);background:var(--wall);background-attachment:fixed;min-height:100vh;padding:26px 16px 70px;-webkit-font-smoothing:antialiased;transition:color .3s}
+svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.top{max-width:1240px;margin:0 auto 18px;display:flex;justify-content:space-between;align-items:flex-end;gap:14px;flex-wrap:wrap}
+.top h1{font-size:24px;letter-spacing:-.02em}
+.top p{color:var(--ink2);font-size:14.5px;margin-top:4px}
+.sw{display:flex;background:var(--glass);backdrop-filter:blur(20px);border:1px solid var(--line);border-radius:10px;padding:3px;font-size:13px}
+.sw button{all:unset;cursor:pointer;padding:6px 14px;border-radius:7px;color:var(--ink2)}
+.sw button.on{background:linear-gradient(135deg,var(--acc1),var(--acc2));color:#fff}
+.lbl{max-width:1240px;margin:26px auto 10px;font-size:13px;font-weight:600;color:var(--ink2);letter-spacing:.04em}
+.win{max-width:1240px;margin:0 auto;display:flex;min-height:640px;border-radius:24px;background:var(--glass);backdrop-filter:blur(50px) saturate(1.7);-webkit-backdrop-filter:blur(50px) saturate(1.7);border:1px solid var(--line);box-shadow:var(--shadow);overflow:hidden;position:relative}
+.lights{display:flex;gap:8px;position:absolute;top:18px;left:18px}
+.lights i{width:12px;height:12px;border-radius:50%}
+.lights i:nth-child(1){background:#ff5f57}.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+/* sidebar */
+.side{width:232px;flex:none;padding:56px 12px 14px;display:flex;flex-direction:column;gap:3px;border-right:1px solid var(--hair)}
+.logo{display:flex;align-items:center;gap:10px;padding:4px 8px 16px}
+.logo .mk{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,var(--acc1),var(--acc2));display:grid;place-items:center;color:#fff;box-shadow:0 6px 16px -6px var(--acc1)}
+.logo b{font-size:16px}
+.nv{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;font-size:13.5px;color:var(--ink2)}
+.nv.on{background:var(--accbg);color:var(--ink);font-weight:600}
+.nv .n{margin-left:auto;font-size:11px;background:var(--pink);color:#fff;border-radius:999px;padding:1px 7px}
+.grp{font-size:11px;font-weight:600;color:var(--ink3);padding:14px 10px 4px}
+.cd{width:9px;height:9px;border-radius:3px;flex:none}
+.sp{flex:1}
+.disk{margin-top:8px;background:var(--glass2);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:12px}
+.disk .r{display:flex;align-items:center;gap:8px;font-weight:600}
+.disk .bar{height:5px;border-radius:3px;background:rgba(127,127,127,.25);margin:8px 0 5px;overflow:hidden}
+.disk .bar i{display:block;height:100%;width:38%;background:linear-gradient(90deg,var(--acc1),var(--acc2))}
+.disk small{color:var(--ink3)}
+.ok{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 0 3px rgba(48,209,88,.2)}
+.tg{display:flex;justify-content:center;margin-top:12px}
+.tg .sw{padding:3px}.tg .sw button{padding:5px 12px}
+/* main */
+.main{flex:1;min-width:0;padding:22px 24px 24px;display:flex;flex-direction:column;gap:16px}
+.bar{display:flex;align-items:center;gap:10px}
+.search{flex:1;max-width:420px;display:flex;align-items:center;gap:8px;background:var(--glass2);border:1px solid var(--line);border-radius:10px;padding:8px 12px;color:var(--ink3);font-size:13px}
+.search kbd{margin-left:auto;font:11px ui-monospace,monospace;border:1px solid var(--line);border-radius:5px;padding:1px 5px}
+.btn{display:flex;align-items:center;gap:7px;background:var(--glass2);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font-size:13px;color:var(--ink)}
+.cta{background:linear-gradient(135deg,var(--acc1),var(--acc2));color:#fff;border:0;font-weight:600;box-shadow:0 8px 20px -8px var(--acc1)}
+.hero{display:grid;grid-template-columns:1fr 1fr 1.15fr;gap:14px}
+.card{background:var(--glass2);border:1px solid var(--line);border-radius:18px;padding:16px}
+.drop{border:1.5px dashed var(--line);border-radius:14px;height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;font-size:13.5px;padding:14px;color:var(--ink2)}
+.drop .ic{width:46px;height:46px;border-radius:14px;background:var(--accbg);display:grid;place-items:center;color:var(--acc1)}
+.drop .ic svg{width:22px;height:22px}
+.drop b{color:var(--ink);font-size:14px}
+.recc{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px}
+.rb{width:70px;height:70px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#ff6b61,#e0261c);box-shadow:0 0 0 8px rgba(255,69,58,.14),0 12px 24px -8px rgba(224,38,28,.7);display:grid;place-items:center}
+.rb i{width:22px;height:22px;border-radius:50%;background:#fff}
+.tm{font:600 22px ui-monospace,"SF Mono",monospace}
+.wave{display:flex;gap:3px;align-items:center;height:26px}
+.wave b{width:3px;border-radius:2px;background:linear-gradient(var(--acc1),var(--acc2));opacity:.8}
+.recc small{color:var(--ink3);font-size:11.5px}
+.dl h3,.panel h3{font-size:14px;display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.dl h3 .more{margin-left:auto;font-size:12px;color:var(--ink3);font-weight:400}
+.due{display:flex;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--hair);font-size:13px}
+.due:first-of-type{border-top:0}
+.due .d{width:42px;text-align:center;border-radius:9px;padding:3px 0;font-size:10.5px;font-weight:700;line-height:1.15;flex:none}
+.due .d big{display:block;font-size:15px}
+.due .t{font-weight:600}.due .m{font-size:11.5px;color:var(--ink3)}
+.due .w{margin-left:auto;font-size:11px;padding:2px 8px;border-radius:999px;white-space:nowrap}
+.low{grid-column:1/-1;display:grid;grid-template-columns:1.35fr 1fr;gap:14px}
+.row{display:flex;align-items:center;gap:12px;padding:10px 10px;border-radius:12px}
+.row:hover{background:var(--glass2)}
+.row .ic{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;color:#fff;flex:none}
+.row .t{font-size:13.5px;font-weight:600}.row .m{font-size:11.5px;color:var(--ink3)}
+.pill{margin-left:auto;font-size:11.5px;padding:3px 10px;border-radius:999px;display:flex;gap:6px;align-items:center;white-space:nowrap}
+.p-ok{background:rgba(48,209,88,.16);color:var(--green)}
+.p-run{background:var(--accbg);color:var(--acc1)}
+.p-err{background:rgba(255,69,58,.16);color:var(--red)}
+.p-warn{background:rgba(255,159,10,.16);color:var(--orange)}
+.spin{width:10px;height:10px;border-radius:50%;border:2px solid currentColor;border-right-color:transparent}
+.ask{display:flex;align-items:center;gap:8px;background:var(--glass);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:13px;color:var(--ink3);margin-top:10px}
+.ask .go{margin-left:auto;width:26px;height:26px;border-radius:8px;background:linear-gradient(135deg,var(--acc1),var(--acc2));display:grid;place-items:center;color:#fff}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.chip{font-size:11.5px;border:1px solid var(--line);background:var(--glass);border-radius:999px;padding:3px 9px;color:var(--ink2)}
+
+/* detail window */
+.dmain{flex:1;min-width:0;display:flex;flex-direction:column}
+.dhead{padding:22px 24px 12px;display:flex;gap:14px;align-items:flex-start;flex-wrap:wrap}
+.dhead .crumb{font-size:12px;color:var(--ink3)}
+.dhead h2{font-size:24px;letter-spacing:-.02em;margin-top:3px}
+.tabs{display:flex;gap:4px;padding:0 24px;border-bottom:1px solid var(--hair)}
+.tabs span{padding:9px 12px;font-size:13px;color:var(--ink2);border-bottom:2px solid transparent;display:flex;gap:6px;align-items:center}
+.tabs span.on{color:var(--ink);border-color:var(--acc1);font-weight:600}
+.dbody{flex:1;display:grid;grid-template-columns:1.25fr 1fr;min-height:0}
+.col{padding:18px 24px;overflow:hidden;border-right:1px solid var(--hair)}
+.col:last-child{border-right:0}
+.col h3{font-size:14px;margin:4px 0 10px}
+.col ul{padding-left:18px;font-size:13.5px;line-height:1.7}
+.ts{font:600 11.5px ui-monospace,"SF Mono",monospace;color:var(--acc1);background:var(--accbg);padding:2px 7px;border-radius:6px;display:inline-flex;gap:4px;align-items:center;cursor:pointer}
+.ts svg{width:10px;height:10px;fill:currentColor;stroke:none}
+.tl{display:grid;grid-template-columns:auto 1fr;gap:8px 12px;font-size:13.5px;align-items:center;margin-bottom:14px}
+.tr{font-size:13px;line-height:1.6;padding:6px 10px;border-radius:9px;color:var(--ink2);display:flex;gap:10px}
+.tr code{font:11px ui-monospace,monospace;color:var(--ink3);padding-top:2px;flex:none}
+.tr.now{background:var(--hl);color:var(--ink);box-shadow:inset 3px 0 0 var(--acc1)}
+.bubble{border-radius:14px;padding:10px 12px;font-size:13px;line-height:1.55;margin-bottom:8px;max-width:92%}
+.me{background:linear-gradient(135deg,var(--acc1),var(--acc2));color:#fff;margin-left:auto;border-bottom-right-radius:4px}
+.ai{background:var(--glass2);border:1px solid var(--line);border-bottom-left-radius:4px}
+.player{margin:0 16px 16px;background:var(--glass2);border:1px solid var(--line);border-radius:16px;padding:10px 14px;display:flex;align-items:center;gap:14px}
+.play{width:38px;height:38px;border-radius:50%;background:linear-gradient(135deg,var(--acc1),var(--acc2));display:grid;place-items:center;color:#fff;flex:none}
+.play svg{fill:#fff;stroke:none;width:14px;height:14px}
+.pw{flex:1;display:flex;align-items:center;gap:2px;height:34px;position:relative;min-width:0;overflow:hidden}
+.pw b{flex:1;min-width:2px;border-radius:2px;background:var(--ink3);opacity:.45}
+.pw b.p{background:var(--acc1);opacity:1}
+.pw .mk{position:absolute;top:-2px;width:2px;height:38px;background:var(--orange)}
+.ptime{font:12px ui-monospace,monospace;color:var(--ink2);white-space:nowrap}
+.speed{font-size:12px;border:1px solid var(--line);border-radius:7px;padding:3px 7px}
+.fc{perspective:900px}
+.fcard{background:linear-gradient(135deg,rgba(139,92,246,.22),rgba(59,130,246,.18));border:1px solid var(--line);border-radius:18px;padding:22px;min-height:150px;display:flex;flex-direction:column;justify-content:center;gap:10px}
+.fcard small{color:var(--ink3);font-size:11.5px}
+.fcard b{font-size:17px;line-height:1.4}
+.fbtn{display:flex;gap:8px;margin-top:12px}
+.fbtn span{flex:1;text-align:center;font-size:12.5px;padding:8px;border-radius:10px;border:1px solid var(--line);background:var(--glass)}
+
+@media (max-width:1000px){.hero{grid-template-columns:1fr 1fr}.dl{grid-column:1/-1}.low,.dbody{grid-template-columns:1fr}.col{border-right:0;border-bottom:1px solid var(--hair)}}
+@media (max-width:720px){.side{display:none}.hero{grid-template-columns:1fr}.main{padding:52px 14px 14px}.dhead{padding-top:52px}}
+</style>
+</head>
+<body>
+<div class="top">
+  <div>
+    <h1>Lecture Sum v3 — Glass Dashboard</h1>
+    <p>ผิวกระจกจาก D + โครงแดชบอร์ดจากภาพของคุณ + ฟีเจอร์ใหม่ · ด้านล่างมี 2 หน้าจอ: หน้าแรก และหน้าคลาส</p>
+  </div>
+  <div class="sw" id="sw"><button data-t="light">☀︎ สว่าง</button><button data-t="dark">☾ มืด</button></div>
+</div>
+
+<!-- ================= HOME ================= -->
+<div class="lbl">① หน้าแรก</div>
+<div class="win">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <aside class="side">
+    <div class="logo"><div class="mk"><svg viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg></div><b>Lecture Sum</b></div>
+    <div class="nv on"><svg viewBox="0 0 24 24"><path d="M3 11 12 4l9 7v9H3z"/></svg>หน้าแรก</div>
+    <div class="nv"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>ประวัติทั้งหมด</div>
+    <div class="nv"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>กำหนดส่ง<span class="n">3</span></div>
+    <div class="nv"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="14" height="14" rx="2"/><path d="M8 3h12v12"/></svg>ทวนสอบ (Flashcard)</div>
+    <div class="grp">วิชา</div>
+    <div class="nv"><span class="cd" style="background:#3b82f6"></span>Circuits 101</div>
+    <div class="nv"><span class="cd" style="background:#8b5cf6"></span>Deep Learning</div>
+    <div class="nv"><span class="cd" style="background:#30d158"></span>ประชุมทีม</div>
+    <div class="nv"><span class="cd" style="background:#ff375f"></span>Voice memo</div>
+    <div class="sp"></div>
+    <div class="disk">
+      <div class="r"><span class="ok"></span>Samsung T7 (SSD)</div>
+      <div class="bar"><i></i></div>
+      <small>เสียงทั้งหมด 18.4 GB · ว่าง 612 GB</small>
+    </div>
+    <div class="nv" style="margin-top:6px"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>ตั้งค่า</div>
+    <div class="tg"><div class="sw sw2"><button data-t="light">☀︎</button><button data-t="dark">☾</button></div></div>
+  </aside>
+
+  <section class="main">
+    <div class="bar">
+      <div class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>ค้นหาทุกคลาส เช่น "duty cycle"<kbd>⌘K</kbd></div>
+      <div class="sp"></div>
+      <div class="btn"><svg viewBox="0 0 24 24"><path d="M4 19V5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2Z"/></svg>Obsidian ✓</div>
+    </div>
+
+    <div class="hero">
+      <div class="card"><div class="drop">
+        <div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3"/></svg></div>
+        <b>ลากไฟล์เสียงมาวาง</b>.m4a · .mp3 · .wav จาก iPad
+        <div class="btn" style="margin-top:4px">เลือกไฟล์…</div>
+      </div></div>
+      <div class="card recc">
+        <div class="rb"><i></i></div>
+        <div class="tm">00:00:00</div>
+        <div class="wave" id="wv"></div>
+        <small>⌘R เริ่มอัด · ⌘B ปักหมุดช่วงสำคัญ</small>
+      </div>
+      <div class="card dl">
+        <h3>📅 กำหนดส่ง <span class="more">จากที่อาจารย์พูดในคลาส</span></h3>
+        <div class="due"><div class="d" style="background:rgba(255,69,58,.16);color:var(--red)">ธ.ค.<big>19</big></div><div><div class="t">Christmas assignment</div><div class="m">Circuits 101 · พูดไว้ที่ 0:50:20</div></div><span class="w p-err">อีก 5 วัน</span></div>
+        <div class="due"><div class="d" style="background:rgba(255,159,10,.16);color:var(--orange)">ธ.ค.<big>22</big></div><div><div class="t">Lab report CNN</div><div class="m">Deep Learning · 1:12:40</div></div><span class="w p-warn">อีก 8 วัน</span></div>
+        <div class="due"><div class="d" style="background:var(--accbg);color:var(--acc1)">ม.ค.<big>8</big></div><div><div class="t">Midterm</div><div class="m">Circuits 101 · ⚠️ ไม่แน่ใจ</div></div><span class="w p-run">25 วัน</span></div>
+      </div>
+    </div>
+
+    <div class="low">
+      <div class="card">
+        <h3 style="font-size:14px;margin-bottom:6px;display:flex">🕒 ล่าสุด<span style="margin-left:auto;font-size:12px;color:var(--ink3);font-weight:400">ดูทั้งหมด →</span></h3>
+        <div class="row"><div class="ic" style="background:#3b82f6">🎓</div><div><div class="t">EE101 Lecture 02 — Power Devices</div><div class="m">วันนี้ 13:00 · 3 ชม. 52 นาที</div></div><span class="pill p-run"><span class="spin"></span>ถอดเสียง 45%</span></div>
+        <div class="row"><div class="ic" style="background:#3b82f6">🎓</div><div><div class="t">EE101 Lecture 01 — Introduction</div><div class="m">12 ธ.ค. · 52 นาที</div></div><span class="pill p-ok">✓ เสร็จ</span></div>
+        <div class="row"><div class="ic" style="background:#30d158">👥</div><div><div class="t">ประชุมทีม project-x</div><div class="m">11 ธ.ค. · 38 นาที · 4 งานที่ต้องทำ</div></div><span class="pill p-ok">✓ เสร็จ</span></div>
+        <div class="row"><div class="ic" style="background:#8b5cf6">🎓</div><div><div class="t">DL — CNN Architectures</div><div class="m">3 ธ.ค. · 3 ชม. 48 นาที</div></div><span class="pill p-warn">💾 SSD ไม่ได้เสียบ</span></div>
+        <div class="row"><div class="ic" style="background:#ff375f">💡</div><div><div class="t">ไอเดียแอปเทรด</div><div class="m">10 ธ.ค. · 3 นาที</div></div><span class="pill p-err">✕ สรุปไม่สำเร็จ · ลองใหม่</span></div>
+      </div>
+      <div class="card panel">
+        <h3>✨ ถาม AI เกี่ยวกับคลาส</h3>
+        <div class="bubble me">อาจารย์บอกว่า duty cycle ปรับยังไง</div>
+        <div class="bubble ai">ปรับตามแรงดันที่ต้องการ — อยากได้แรงดันสูงขึ้นก็เปิด switch นานขึ้น เช่น จาก 50% เป็น 80% <span class="ts"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>0:49:13</span></div>
+        <div class="ask">ถามได้ทั้งคลาสเดียวหรือทั้งวิชา…<div class="go"><svg viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></svg></div></div>
+        <div class="chips"><span class="chip">สรุปก่อนสอบทั้งวิชา</span><span class="chip">ทำ quiz 10 ข้อ</span><span class="chip">อธิบายแบบง่าย</span></div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- ================= LECTURE DETAIL ================= -->
+<div class="lbl">② หน้าคลาส (กดเวลาแล้วเล่นเสียง · transcript ไฮไลต์ตาม · flashcard)</div>
+<div class="win" style="min-height:600px">
+  <div class="lights"><i></i><i></i><i></i></div>
+  <aside class="side">
+    <div class="logo"><div class="mk"><svg viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg></div><b>Lecture Sum</b></div>
+    <div class="nv"><svg viewBox="0 0 24 24"><path d="M3 11 12 4l9 7v9H3z"/></svg>หน้าแรก</div>
+    <div class="grp">Circuits 101</div>
+    <div class="nv"><span class="cd" style="background:#ff9f0a"></span>Lecture 02 · 45%</div>
+    <div class="nv on"><span class="cd" style="background:#3b82f6"></span>Lecture 01 — Intro</div>
+    <div class="nv"><span class="cd" style="background:#3b82f6"></span>ติว DC-DC Converters</div>
+  </aside>
+  <section class="dmain">
+    <div class="dhead">
+      <div><div class="crumb">Circuits 101 › Lectures</div><h2>EE101 Lecture 01 — Introduction</h2>
+      <div class="chips" style="margin-top:8px"><span class="chip">📅 12 ธ.ค. 2026</span><span class="chip">⏱ 52 นาที</span><span class="chip">🌐 English</span><span class="chip">📌 2 หมุด</span></div></div>
+      <div class="sp"></div>
+      <div class="btn">↗ เปิดใน Obsidian</div><div class="btn">⟳ สรุปใหม่</div>
+    </div>
+    <div class="tabs"><span class="on">📝 สรุป</span><span>💬 ถาม AI</span><span>🃏 Flashcard 12</span><span>📄 Transcript</span></div>
+    <div class="dbody">
+      <div class="col">
+        <h3>🕒 สารบัญตามเวลา</h3>
+        <div class="tl">
+          <span class="ts"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>0:00:00</span><span>โครงสร้างไฟ data center</span>
+          <span class="ts"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>0:14:16</span><span>ตัวอย่าง EV</span>
+          <span class="ts"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>0:38:30</span><span>⭐ หลักการวิเคราะห์ 12 ข้อ</span>
+          <span class="ts"><svg viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></svg>0:48:04</span><span>Duty cycle</span>
+        </div>
+        <h3>📌 สาระสำคัญ</h3>
+        <ul><li>Converter เปลี่ยนได้ 3 อย่าง: แรงดัน, กระแส, ความถี่</li><li>AC = ค่าเฉลี่ยเป็น 0 · inductor ต่อ DC = short</li><li>Duty cycle D = t<sub>on</sub>/T</li></ul>
+      </div>
+      <div class="col">
+        <h3>📄 Transcript <span style="font-weight:400;color:var(--ink3);font-size:12px">· เลื่อนตามเสียงอัตโนมัติ</span></h3>
+        <div class="tr"><code>0:48:38</code>The relative circle, you can define as a percentage of the turn on…</div>
+        <div class="tr now"><code>0:49:13</code>If you want more voltage, you might have to turn on more. If you want less voltage, you have to turn on less.</div>
+        <div class="tr"><code>0:49:20</code>So we can adjust actually the duty cycle.</div>
+        <h3 style="margin-top:14px">🃏 Flashcard</h3>
+        <div class="fcard"><small>การ์ด 3 / 12 · กดเพื่อดูคำตอบ</small><b>ทำไม inductor ที่ต่อกับแหล่งจ่าย DC ถึงทำตัวเหมือนลัดวงจร?</b></div>
+        <div class="fbtn"><span>😵 ยังไม่รู้</span><span>🤔 พอได้</span><span>😎 รู้แล้ว</span></div>
+      </div>
+    </div>
+    <div class="player">
+      <div class="play"><svg viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></div>
+      <span class="ptime">0:49:13</span>
+      <div class="pw" id="pw"><span class="mk" style="left:38%"></span><span class="mk" style="left:74%"></span></div>
+      <span class="ptime">0:52:04</span>
+      <span class="speed">1.5×</span>
+    </div>
+  </section>
+</div>
+
+<script>
+const root=document.documentElement;
+function setT(t){root.dataset.theme=t;document.querySelectorAll('.sw button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));}
+document.querySelectorAll('.sw').forEach(s=>s.addEventListener('click',e=>{const b=e.target.closest('button');if(b)setT(b.dataset.t);}));
+setT('dark');
+const wv=document.getElementById('wv');for(let i=0;i<30;i++){const b=document.createElement('b');b.style.height=(5+Math.abs(Math.sin(i*.8)*Math.cos(i*.3))*20)+'px';wv.appendChild(b);}
+const pw=document.getElementById('pw');for(let i=0;i<110;i++){const b=document.createElement('b');b.style.height=(6+Math.abs(Math.sin(i*.37)*Math.cos(i*.11))*26)+'px';if(i<104*0.945)b.className='p';pw.appendChild(b);}
+</script>
+</body>
+</html>
