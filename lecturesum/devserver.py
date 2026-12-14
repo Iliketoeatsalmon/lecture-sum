@@ -1,10 +1,11 @@
 """Dev server: real DB under LECTURE_SUM_HOME, worker started, web UI mounted."""
 import argparse
+import signal
 from pathlib import Path
 
 import uvicorn
 
-from . import paths
+from . import events, paths, recording
 from .db import DB
 from .server import create_app
 from .worker import Worker
@@ -21,7 +22,19 @@ def main() -> None:
     worker.start()
     app = create_app(db, worker, web_dir=WEB_DIR)
     print(f"Lecture Sum dev server: http://127.0.0.1:{args.port}/")
-    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=args.port, log_level="warning",
+                                           timeout_graceful_shutdown=2))
+
+    def stop(*_):
+        events.closing.set()
+        server.should_exit = True
+
+    signal.signal(signal.SIGINT, stop)
+    signal.signal(signal.SIGTERM, stop)
+    try:
+        server.run()
+    finally:
+        recording.shutdown()
 
 
 if __name__ == "__main__":

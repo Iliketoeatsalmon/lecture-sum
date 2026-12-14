@@ -13,3 +13,7 @@ def bump() -> None:
 def version() -> int:
     with _lock:
         return _v
+
+
+# Set at shutdown so long-lived SSE streams end and uvicorn can exit.
+closing = threading.Event()

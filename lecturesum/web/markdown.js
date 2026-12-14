@@ -60,11 +60,19 @@ function linkTimestamps(root) {
   }
 }
 
+// Raw HTML in the markdown source is shown as text, never parsed (in addition to sanitize()).
+function escapingRenderer() {
+  const r = new window.marked.Renderer();
+  const escHtml = (t) => String(t).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  r.html = (arg) => escHtml(typeof arg === 'string' ? arg : (arg && (arg.text || arg.raw)) || '');
+  return r;
+}
+
 export function renderSummary(md, onSeek) {
   const box = document.createElement('div');
   box.className = 'md';
   if (!window.marked) { box.style.whiteSpace = 'pre-wrap'; box.textContent = md || ''; return box; }
-  const html = window.marked.parse(md || '', { mangle: false, headerIds: false });
+  const html = window.marked.parse(md || '', { mangle: false, headerIds: false, renderer: escapingRenderer() });
   const tpl = document.createElement('template');
   tpl.innerHTML = html;
   sanitize(tpl.content);

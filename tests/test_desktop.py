@@ -28,3 +28,13 @@ def test_cleanup_removes_port_before_unlock(tmp_path, monkeypatch):
     monkeypatch.setattr(desktop, "release_lock", lambda fd: seen.append((tmp_path / "app.port").exists()))
     desktop._cleanup(None, None, object())
     assert seen == [False]
+
+
+def test_cleanup_sets_closing_and_kills_caffeinate(tmp_path, monkeypatch):
+    from lecturesum import events, recording
+    monkeypatch.setenv("LECTURE_SUM_HOME", str(tmp_path))
+    called = []
+    monkeypatch.setattr(recording, "shutdown", lambda: called.append(1))
+    monkeypatch.setattr(desktop, "release_lock", lambda fd: None)
+    desktop._cleanup(None, None, object())
+    assert events.closing.is_set() and called == [1]

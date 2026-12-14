@@ -3,14 +3,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import threading
 import time
 from importlib import metadata
 from pathlib import Path
 
-from fastapi import APIRouter, FastAPI, Request
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import config, events, health, recording, storage
 from .api_jobs import make_router
@@ -25,6 +27,9 @@ def _version() -> str:
         return "0.1.0"
 
 
+_ORIGIN_OK = re.compile(r"^http://(127\.0\.0\.1|localhost)(:\d+)?$")
+
+
 def _system_router(db: DB, worker: Worker) -> APIRouter:
     r = APIRouter(prefix="/api")
     move = {"running": False, "done": 0, "total": 0, "error": None}
@@ -33,16 +38,17 @@ def _system_router(db: DB, worker: Worker) -> APIRouter:
         try:
             jobs = [j for j in db.list(limit=1_000_000) if storage.is_reachable(j.audio_path)]
             paths = [j.audio_path for j in jobs]
+            by_path = {j.audio_path: j.id for j in jobs}
             move["total"] = len(paths)
 
             def prog(t):
                 move["done"], move["total"] = t
 
-            moved = storage.move_all(paths, new_dir, prog)
-            for j in jobs:
-                if j.audio_path in moved:
-                    db.update(j.id, audio_path=moved[j.audio_path])
-            events.bump()
+            def moved_one(old, new):  # persist each file as soon as it moves
+                db.update(by_path[old], audio_path=new)
+                events.bump()
+
+            storage.move_all(paths, new_dir, prog, moved_one)
         except Exception as e:
             move["error"] = str(e) or e.__class__.__name__
         finally:
@@ -75,9 +81,20 @@ def _system_router(db: DB, worker: Worker) -> APIRouter:
     def put_settings(body: dict):
         old = config.load()
         patch = {k: v for k, v in body.items() if k in config.DEFAULTS}
+        if "audio_dir" in patch:
+            ad = patch["audio_dir"]
+            if not isinstance(ad, str) or not ad.strip() or not Path(ad).expanduser().is_absolute():
+                raise HTTPException(422, "ที่เก็บเสียงต้องเป็นพาธเต็ม (ขึ้นต้นด้วย /)")
+        if patch.get("vault_path"):
+            vp = patch["vault_path"]
+            if not isinstance(vp, str) or not Path(vp).expanduser().is_dir():
+                raise HTTPException(422, "ไม่พบโฟลเดอร์ Vault")
+        will_move = bool(body.get("move_existing") and patch.get("audio_dir")
+                         and patch["audio_dir"] != old["audio_dir"])
+        if will_move and db.any_recording():
+            raise HTTPException(409, "กำลังอัดเสียงอยู่ — ย้ายไฟล์ไม่ได้ตอนนี้")
         new = config.save(patch)
-        if (body.get("move_existing") and new["audio_dir"] != old["audio_dir"]
-                and not move["running"]):
+        if will_move and not move["running"]:
             move.update(running=True, done=0, total=0, error=None)
             threading.Thread(target=run_move, args=(new["audio_dir"],), daemon=True).start()
         events.bump()
@@ -99,7 +116,7 @@ def _system_router(db: DB, worker: Worker) -> APIRouter:
         async def gen():
             last = None
             last_send = time.monotonic()
-            while True:
+            while not events.closing.is_set():
                 if await request.is_disconnected():
                     return
                 st = await asyncio.to_thread(
@@ -121,9 +138,29 @@ def _system_router(db: DB, worker: Worker) -> APIRouter:
 
 def create_app(db: DB, worker: Worker, *, web_dir: Path | None = None) -> FastAPI:
     app = FastAPI(title="lecture-sum")
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+    @app.middleware("http")
+    async def reject_foreign_origin(request: Request, call_next):
+        origin = request.headers.get("origin")
+        if (request.method not in ("GET", "HEAD", "OPTIONS") and origin is not None
+                and not _ORIGIN_OK.match(origin)):
+            return JSONResponse({"detail": "origin ไม่ได้รับอนุญาต"}, status_code=403)
+        return await call_next(request)
+
     app.include_router(make_router(db, worker))
     app.include_router(_system_router(db, worker))
-    app.include_router(recording.router(db, worker))
+    rec = recording.router(db, worker)
+    app.include_router(rec)
+
+    def _watch() -> None:
+        while not events.closing.wait(10):
+            try:
+                rec.watchdog()
+            except Exception:
+                pass
+
+    threading.Thread(target=_watch, daemon=True, name="recording-watchdog").start()
     if web_dir is not None:
         app.mount("/", StaticFiles(directory=str(web_dir), html=True), name="web")
     return app

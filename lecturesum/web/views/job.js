@@ -5,7 +5,7 @@ import { fmtDuration, fmtDate } from './home.js';
 import { renderSummary, fmtTime } from '../markdown.js';
 import { createPlayer } from '../player.js';
 
-const BUSY = ['queued', 'transcribing', 'summarizing'];
+const BUSY = ['queued', 'transcribing', 'summarizing', 'recording'];
 const NOAUDIO = '💾 ไฟล์เสียงไม่ได้อยู่ในเครื่องตอนนี้ (SSD ไม่ได้เสียบ?) — อ่านสรุปและ transcript ได้ตามปกติ';
 
 function confirmDialog({ title, body, okText, checkbox }) {
@@ -147,7 +147,12 @@ export function renderJob(el, state) {
   // ---- body ----
   function summaryNode() {
     const box = document.createElement('div');
-    if (BUSY.includes(job.status)) {
+    if (job.status === 'recording') {
+      box.innerHTML = '<div class="state"><b>กำลังอัด</b><div>กำลังอัดเสียงอยู่ — หยุดเพื่อประมวลผล</div><button class="btn cta" id="sp">⏹ หยุดและประมวลผล</button></div>';
+      box.querySelector('#sp').onclick = async () => {
+        try { await api.post(`/api/recordings/${encodeURIComponent(job.id)}/stop`); toast('ส่งเข้าคิวประมวลผลแล้ว', 'good'); load(); window.LS.refresh(); } catch (e) { toast(e.detail, 'err'); }
+      };
+    } else if (BUSY.includes(job.status)) {
       const pct = Math.round((job.progress || 0) * 100);
       const idx = job.status === 'summarizing' ? 1 : 0;
       const names = ['ถอดเสียง', 'สรุป', 'บันทึก'];
@@ -255,7 +260,9 @@ export function renderJob(el, state) {
   // ---- player ----
   async function renderPlayer() {
     const bar = root.querySelector('.pbar');
-    const key = `${job.audio_reachable}|${job.status}`;
+    // only rebuild when reachability or playability changes (not on every status tick)
+    const playable = !(BUSY.includes(job.status) && !(job.segments || []).length);
+    const key = `${job.audio_reachable}|${playable}`;
     if (key === playerKey) return;
     playerKey = key;
     if (player) { player.destroy(); player = null; }
@@ -264,8 +271,7 @@ export function renderJob(el, state) {
       bar.innerHTML = `<div class="player off">${NOAUDIO}</div>`;
       return;
     }
-    if (BUSY.includes(job.status) && !(job.segments || []).length) return; // nothing to play yet
-    if (job.status === 'recording') return;
+    if (!playable) return; // nothing to play yet
     let peaks = [], duration = job.duration || 0;
     try { const p = await api.get(`${base}/peaks`); peaks = p.peaks || []; duration = p.duration || duration; }
     catch (e) { if (e.status === 404) { bar.innerHTML = `<div class="player off">${NOAUDIO}</div>`; return; } }

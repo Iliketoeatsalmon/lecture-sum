@@ -1,8 +1,12 @@
 import json
 import os
+import tempfile
+import threading
 from pathlib import Path
 
 from . import paths
+
+_save_lock = threading.Lock()
 
 DEFAULTS = {
     "vault_path": None,
@@ -39,9 +43,18 @@ def load() -> dict:
 
 
 def save(patch: dict) -> dict:
-    merged = _merge(load(), patch)
-    p = paths.settings_path()
-    tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(json.dumps(merged, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, p)
-    return merged
+    with _save_lock:
+        merged = _merge(load(), patch)
+        p = paths.settings_path()
+        fd, tmp = tempfile.mkstemp(dir=str(p.parent), prefix=p.name + ".", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(json.dumps(merged, ensure_ascii=False, indent=2))
+            os.replace(tmp, p)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        return merged

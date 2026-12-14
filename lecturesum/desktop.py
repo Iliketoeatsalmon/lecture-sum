@@ -12,10 +12,9 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-from . import paths
+from . import events, paths, recording
 
 WEB_DIR = Path(__file__).parent / "web"
-BUSY = ("transcribing", "summarizing", "recording")
 log = logging.getLogger("lecturesum.desktop")
 PERM_GRANT, PERM_DENY = 1, 2  # WKPermissionDecision
 
@@ -98,10 +97,6 @@ class Api:
             raise ValueError("path must start with a single '/'")
         webbrowser.open(f"http://127.0.0.1:{self.port}{path}")
 
-    def reveal(self, path: str) -> None:
-        if path and os.path.exists(path):
-            subprocess.run(["open", "-R", path])
-
 
 def _patch_mic_permission() -> None:
     """Grant getUserMedia for 127.0.0.1 in pywebview's WKUIDelegate (macOS)."""
@@ -112,9 +107,15 @@ def _patch_mic_permission() -> None:
         from webview.platforms import cocoa
 
         def grant(self, webView, origin, frame, mtype, handler):
-            handler(PERM_GRANT if str(origin.host()) == "127.0.0.1" else PERM_DENY)
+            try:
+                handler(PERM_GRANT if str(origin.host()) == "127.0.0.1" else PERM_DENY)
+            except Exception:
+                log.exception("media permission handler failed")
 
         sel = b"webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:"
+        # decisionHandler is a block: without metadata PyObjC cannot call it. Index 6 = self, _cmd, 4 args, handler.
+        objc.registerMetaDataForSelector(b"NSObject", sel, {"arguments": {6: {"callable": {
+            "retval": {"type": b"v"}, "arguments": {0: {"type": b"^v"}, 1: {"type": b"q"}}}}}})
         cocoa.BrowserView.BrowserDelegate.webView_requestMediaCapturePermissionForOrigin_initiatedByFrame_type_decisionHandler_ = \
             objc.selector(grant, selector=sel, signature=b"v@:@@@q@?")
     except Exception:
@@ -122,7 +123,9 @@ def _patch_mic_permission() -> None:
 
 
 def _cleanup(worker, server, lock) -> None:
-    for step in (lambda: worker and worker.stop(),
+    for step in (events.closing.set,
+                 recording.shutdown,
+                 lambda: worker and worker.stop(),
                  lambda: server and setattr(server, "should_exit", True),
                  lambda: _port_file().unlink(missing_ok=True),
                  lambda: release_lock(lock)):  # port file removed BEFORE lock release
@@ -155,7 +158,8 @@ def run() -> int:
         worker = Worker(db)
         worker.start()
         app = create_app(db, worker, web_dir=WEB_DIR)
-        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning",
+                                               timeout_graceful_shutdown=2))
         threading.Thread(target=server.run, daemon=True).start()
 
         deadline = time.time() + 10
@@ -177,7 +181,7 @@ def run() -> int:
 
         def on_closing():
             try:
-                busy = any(j.status in BUSY for j in db.list(limit=1000))
+                busy = db.any_busy()
             except Exception:
                 busy = False
             if busy:

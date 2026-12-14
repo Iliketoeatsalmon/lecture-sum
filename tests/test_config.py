@@ -29,3 +29,12 @@ def test_non_dict_folders_falls_back(tmp_path, monkeypatch):
     paths.settings_path().write_text('{"folders": "oops", "theme": "dark"}')
     s = config.load()
     assert s["folders"]["memo"] == "Voice Memos" and s["theme"] == "dark"
+
+
+def test_save_atomic_no_leftover_tmp(tmp_path, monkeypatch):
+    monkeypatch.setenv("LECTURE_SUM_HOME", str(tmp_path))
+    import threading
+    ts = [threading.Thread(target=config.save, args=({"theme": f"t{i}"},)) for i in range(8)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert json.loads(paths.settings_path().read_text())["theme"].startswith("t")
+    assert [p.name for p in tmp_path.iterdir() if p.suffix == ".tmp"] == []

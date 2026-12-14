@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import os
 import tempfile
-from dataclasses import asdict
+import re
+import subprocess
+from dataclasses import fields as dc_fields
 from pathlib import Path
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
@@ -17,11 +19,24 @@ from .worker import Worker
 BUSY = ("transcribing", "summarizing", "recording")
 
 
+_LANG_RE = re.compile(r"^[a-z]{2}$")
+
+
+def check_type(v) -> None:
+    if v not in core.TYPES:
+        raise HTTPException(422, "ชนิดงานไม่ถูกต้อง")
+
+
+def check_lang(v) -> None:
+    if v is not None and v != "auto" and not _LANG_RE.match(str(v)):
+        raise HTTPException(422, "ภาษาไม่ถูกต้อง")
+
+
 def job_to_dict(job: Job, db: DB, *, include_segments: bool = False) -> dict:
-    d = asdict(job)
-    d["segment_count"] = len(job.segments or [])
-    if not include_segments:
-        d.pop("segments", None)
+    d = {f.name: getattr(job, f.name) for f in dc_fields(Job) if f.name != "segments"}
+    if include_segments:
+        d["segments"] = job.segments
+    d["segment_count"] = len(job.segments) if job.segments is not None else job.segment_count
     d["audio_reachable"] = storage.is_reachable(job.audio_path)
     d["pins"] = db.pins(job.id)
     return d
@@ -43,21 +58,22 @@ def make_router(db: DB, worker: Worker) -> APIRouter:
             raise HTTPException(404, "ไม่พบงานนี้")
         return job
 
-    def _import(tmp_name, title, type, course, lang):
+    def _import(tmp_name, title, type, course, lang, use_local=False):
         _, duration = core.probe_audio(tmp_name)
         if not duration or duration <= 0:
             return JSONResponse({"detail": "อ่านไฟล์เสียงไม่ได้"}, status_code=422)
         cfg = config.load()
+        audio_dir = config.DEFAULTS["audio_dir"] if use_local else cfg["audio_dir"]
         job = db.create_job(title=title, type=type, course=course,
                             lang=lang or cfg["default_lang"], audio_path=None,
                             status="queued", duration=duration)
         try:
-            dst = storage.import_file(Path(tmp_name), cfg["audio_dir"], job.id)
+            dst = storage.import_file(Path(tmp_name), audio_dir, job.id)
             job = db.update(job.id, audio_path=str(dst))
         except storage.StorageUnavailable:
             db.delete(job.id)
             return JSONResponse({"detail": "ที่เก็บเสียงไม่พร้อม",
-                                 "storage": storage.status(cfg["audio_dir"]).to_dict()}, status_code=409)
+                                 "storage": storage.status(audio_dir).to_dict()}, status_code=409)
         except OSError as e:
             db.delete(job.id)
             return JSONResponse({"detail": f"บันทึกไฟล์ไม่สำเร็จ: {e}"}, status_code=507)
@@ -70,7 +86,9 @@ def make_router(db: DB, worker: Worker) -> APIRouter:
     @r.post("/jobs")
     async def create_job(file: UploadFile = File(...), title: str | None = Form(None),
                          type: str = Form("lecture"), course: str | None = Form(None),
-                         lang: str | None = Form(None)):
+                         lang: str | None = Form(None), use_local: int = Form(0)):
+        check_type(type)
+        check_lang(lang)
         orig = file.filename or "audio"
         tmp = tempfile.NamedTemporaryFile(delete=False, suffix=Path(orig).suffix)
         try:
@@ -78,7 +96,7 @@ def make_router(db: DB, worker: Worker) -> APIRouter:
                 while chunk := await file.read(1024 * 1024):
                     await run_in_threadpool(tmp.write, chunk)
             return await run_in_threadpool(
-                _import, tmp.name, title or Path(orig).stem, type, course or None, lang)
+                _import, tmp.name, title or Path(orig).stem, type, course or None, lang, bool(use_local))
         finally:
             _unlink(tmp.name)
 
@@ -95,6 +113,10 @@ def make_router(db: DB, worker: Worker) -> APIRouter:
     def patch_job(job_id: str, body: dict):
         need(job_id)
         fields = {k: v for k, v in body.items() if k in ("title", "course", "type", "lang")}
+        if "type" in fields:
+            check_type(fields["type"])
+        if "lang" in fields:
+            check_lang(fields["lang"])
         return job_to_dict(db.update(job_id, **fields), db)
 
     @r.delete("/jobs/{job_id}")
@@ -132,6 +154,8 @@ def make_router(db: DB, worker: Worker) -> APIRouter:
                 raise HTTPException(404, "ไม่พบไฟล์เสียง")
             try:
                 data = peaks.compute(job.audio_path, n=600)
+            except subprocess.TimeoutExpired:
+                raise HTTPException(422, "อ่านคลื่นเสียงไม่ได้: หมดเวลา")
             except RuntimeError as e:
                 raise HTTPException(422, f"อ่านคลื่นเสียงไม่ได้: {e}")
             db.set_peaks(job_id, data)

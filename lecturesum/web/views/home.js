@@ -1,4 +1,5 @@
 import { api, upload } from '../api.js';
+import { askUseLocal } from '../local-sheet.js';
 import { icons, typeInfo } from '../icons.js';
 import { esc, toast, navigate } from '../app.js';
 import { mountRecordCard } from '../rec-ui.js';
@@ -96,8 +97,16 @@ function openSheet(file, state) {
     err.hidden = true; prog.hidden = false;
     f.querySelector('.cta').disabled = true;
     try {
-      up = upload('/api/jobs', fd, (p) => { prog.firstChild.style.width = `${Math.round(p * 100)}%`; });
-      await up; up = null;
+      const send = async () => {
+        up = upload('/api/jobs', fd, (p) => { prog.firstChild.style.width = `${Math.round(p * 100)}%`; });
+        await up; up = null;
+      };
+      try { await send(); }
+      catch (e) {
+        up = null;
+        if (e.status === 409 && e.storage && await askUseLocal(e.storage)) { fd.set('use_local', '1'); await send(); }
+        else throw e;
+      }
       close(); toast('นำเข้าแล้ว กำลังเข้าคิว', 'good'); window.LS.refresh();
     } catch (e) {
       up = null;

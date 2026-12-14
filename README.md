@@ -24,6 +24,8 @@ curl -fsSL https://raw.githubusercontent.com/Iliketoeatsalmon/lecture-sum/main/i
 
 รันคำสั่งติดตั้งด้านบนซ้ำอีกครั้ง
 
+หมายเหตุ: การอัปเดตจะรีเซ็ตสิ่งที่แก้เองในโฟลเดอร์ติดตั้ง · ถ้า `~/.zprofile` มีคำสั่งที่ค้าง (blocking) แอปจะเปิดช้าลง
+
 ## ถอนการติดตั้ง
 
 ```bash

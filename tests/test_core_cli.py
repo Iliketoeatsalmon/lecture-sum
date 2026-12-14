@@ -183,3 +183,18 @@ def test_custom_folders_from_settings(tmp_path, monkeypatch):
     (home / "settings.json").write_text(json.dumps({"folders": {"lecture": "04 - Resources", "meeting": "01 - Projects/Meetings", "memo": "02 - Ideas"}}))
     monkeypatch.setenv("LECTURE_SUM_HOME", str(home))
     assert core.resolve_output_dir(tmp_path, "memo", None, config.load()["folders"]) == tmp_path / "02 - Ideas"
+
+
+def test_course_sanitized_and_prompt_rejects_unknown_type(tmp_path):
+    import pytest
+    folders = {"lecture": "Lectures", "meeting": "M", "memo": "V"}
+    with pytest.raises(core.CliError):
+        core.resolve_output_dir(tmp_path, "lecture", "../../evil", folders)
+    d = core.resolve_output_dir(tmp_path, "lecture", "a/b", folders)
+    assert d.parent.name == "a-b"
+    d2 = core.resolve_output_dir(tmp_path, "lecture", ".hidden/x:y", folders)
+    assert tmp_path in d2.parents and not any(p.startswith(".") for p in d2.relative_to(tmp_path).parts)
+    with pytest.raises(core.CliError):
+        core.resolve_output_dir(tmp_path, "lecture", "..", folders)
+    with pytest.raises(ValueError):
+        core.build_prompt("../x", "t", None, "2026-01-01", "en")

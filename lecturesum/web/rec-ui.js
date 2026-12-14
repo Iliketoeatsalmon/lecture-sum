@@ -2,6 +2,7 @@
 import { createRecorder } from './recorder.js';
 import { esc, toast } from './app.js';
 import { typeInfo } from './icons.js';
+import { askUseLocal } from './local-sheet.js';
 
 const NBARS = 22;
 const R = { phase: 'idle', time: 0, hist: Array(NBARS).fill(0), backlog: 0, warn: false, retrying: false, error: null };
@@ -104,11 +105,15 @@ async function start(meta) {
   R.phase = 'stopping'; R.starting = true; tell('phase');
   try {
     lsSet('ls.rectype', meta.type); lsSet('ls.reccourse', meta.course || '');
-    await recorder.start(meta);
+    try { await recorder.start(meta); }
+    catch (e) {
+      if (e && e.status === 409 && e.storage && await askUseLocal(e.storage)) await recorder.start({ ...meta, use_local: 1 });
+      else throw e;
+    }
     R.starting = false;
   } catch (e) {
     R.phase = 'idle'; R.starting = false; tell('phase');
-    const micFail = e && (['NotAllowedError', 'NotSupportedError', 'TypeError', 'NotFoundError'].includes(e.name) || e.code === 'nomr');
+    const micFail = e && (['NotAllowedError', 'NotSupportedError', 'TypeError', 'NotFoundError'].includes(e.name) || e.code === 'nomr' || e.code === 'mictimeout');
     if (window.pywebview && micFail) fallbackSheet();
     else if (e && e.name === 'NotAllowedError') toast('ไม่ได้รับอนุญาตใช้ไมค์ — เปิดสิทธิ์ไมค์ในเบราว์เซอร์/ระบบ', 'err');
     else if (e && e.code === 'nomr') toast('เบราว์เซอร์นี้อัดเสียงไม่ได้', 'err');

@@ -9,7 +9,8 @@ const PRESETS = {
 };
 
 export function renderWelcome(el) {
-  let step = 1, cfg = null, st = null, timer = null, dead = false, folders = { ...PRESETS.std };
+  let step = 1, cfg = null, st = null, timer = null, dead = false, folders = { ...PRESETS.std }, preset = 'std', changed = false;
+  const same = (a, b) => a.lecture === b.lecture && a.meeting === b.meeting && a.memo === b.memo;
   const $ = (s) => el.querySelector(s);
 
   const dots = () => `<div class="dots">${[1, 2, 3].map((n) => `<i class="${n === step ? 'on' : n < step ? 'done' : ''}"></i>`).join('')}</div>`;
@@ -22,18 +23,25 @@ export function renderWelcome(el) {
     frame('ตั้งค่า Obsidian vault', 'สรุปที่ได้จะถูกเขียนเป็นโน้ตใน vault ของคุณ (ข้ามได้ ตั้งทีหลังในหน้าตั้งค่า)',
       `<div class="frow"><input id="vault" placeholder="เลือกโฟลเดอร์ vault" value="${esc(cfg.vault_path || '')}"><button class="btn" id="pick">เลือก…</button></div>
        <div class="lbl">รูปแบบโฟลเดอร์ปลายทาง</div>
-       <div class="sw" id="pre"><button data-p="std" class="on">มาตรฐาน</button><button data-p="para">PARA</button></div>
+       <div class="sw" id="pre"><button data-p="std" class="${preset === 'std' ? 'on' : ''}">มาตรฐาน</button><button data-p="para" class="${preset === 'para' ? 'on' : ''}">PARA</button><button data-p="custom" class="${preset === 'custom' ? 'on' : ''}">กำหนดเอง</button></div>
        <div class="fl" id="fl"></div>`,
       '<button class="btn" id="skip">ข้าม</button><button class="btn cta" id="next">ถัดไป</button>');
     const showF = () => { $('#fl').innerHTML = `เลคเชอร์ → <b>${esc(folders.lecture)}</b><br>ประชุม → <b>${esc(folders.meeting)}</b><br>Voice memo → <b>${esc(folders.memo)}</b>`; };
     showF();
     $('#pick').onclick = () => pickInto($('#vault'));
     $('#pre').querySelectorAll('button').forEach((b) => {
-      b.onclick = () => { folders = { ...PRESETS[b.dataset.p] }; $('#pre').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); showF(); };
+      b.onclick = () => {
+        preset = b.dataset.p; changed = true;
+        if (preset !== 'custom') folders = { ...PRESETS[preset] };
+        $('#pre').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); showF();
+      };
     });
     const go = async (skip) => {
       const v = skip ? '' : $('#vault').value.trim();
-      try { cfg = await api.put('/api/settings', v ? { vault_path: v, folders } : { vault_path: null }); step = 2; s2(); }
+      const patch = {};
+      if (v && v !== cfg.vault_path) patch.vault_path = v;
+      if (v && changed) patch.folders = folders; // only when the user picked a preset
+      try { if (Object.keys(patch).length) cfg = await api.put('/api/settings', patch); step = 2; s2(); }
       catch (e) { toast(e.detail, 'err'); }
     };
     $('#skip').onclick = () => go(true);
@@ -93,6 +101,7 @@ export function renderWelcome(el) {
     cfg = c; st = s;
     const fl = c.folders || {};
     folders = { lecture: fl.lecture || folders.lecture, meeting: fl.meeting || folders.meeting, memo: fl.memo || folders.memo };
+    preset = same(folders, PRESETS.std) ? 'std' : same(folders, PRESETS.para) ? 'para' : 'custom';
     s1();
   }).catch((e) => { el.innerHTML = `<div class="soon">${esc(e.detail)}</div>`; });
   return { update() {}, destroy() { dead = true; clearTimeout(timer); } };

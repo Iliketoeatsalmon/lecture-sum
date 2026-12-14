@@ -18,7 +18,7 @@ def client(tmp_path, monkeypatch):
     config.save({"audio_dir": str(tmp_path / "audio")})
     db = DB(tmp_path / "t.db")
     w = Worker(db, backend=None, summarize=lambda **k: "# s")
-    return TestClient(create_app(db, w)), db
+    return TestClient(create_app(db, w), base_url="http://127.0.0.1"), db
 
 def test_import_and_get(client):
     c, db = client
@@ -107,3 +107,74 @@ def test_peaks_decode_failure_raises(tmp_path):
     p = tmp_path / "bad.wav"; p.write_bytes(b"garbage")
     with pytest.raises(RuntimeError):
         peaks.compute(str(p))
+
+
+def test_foreign_origin_and_host_rejected(client):
+    c, _ = client
+    assert c.post("/api/claude/check", headers={"Origin": "http://evil.com"}).status_code == 403
+    assert c.get("/api/settings", headers={"Origin": "http://evil.com"}).status_code == 200
+    assert c.put("/api/settings", json={"theme": "dark"}, headers={"Origin": "http://127.0.0.1:5555"}).status_code == 200
+    assert c.get("/api/settings", headers={"Host": "evil.com"}).status_code == 400
+
+
+def test_list_has_no_segments_but_count(client):
+    c, db = client
+    j = c.post("/api/jobs", files={"file": ("lec.wav", wav_bytes(), "audio/wav")}).json()
+    db.update(j["id"], segments=[{"start": 0, "end": 1, "text": "a"}, {"start": 1, "end": 2, "text": "b"}])
+    lst = c.get("/api/jobs").json()[0]
+    assert "segments" not in lst and lst["segment_count"] == 2
+    one = c.get(f"/api/jobs/{j['id']}").json()
+    assert len(one["segments"]) == 2 and one["segment_count"] == 2
+    assert db.any_busy() is False
+    db.update(j["id"], status="transcribing")
+    assert db.any_busy() is True
+
+
+def test_import_use_local(client, tmp_path, monkeypatch):
+    from lecturesum import config as cfg
+    c, _ = client
+    c.put("/api/settings", json={"audio_dir": "/Volumes/__nope__/LS"})
+    monkeypatch.setitem(cfg.DEFAULTS, "audio_dir", str(tmp_path / "local"))
+    r = c.post("/api/jobs", files={"file": ("lec.wav", wav_bytes(), "audio/wav")}, data={"use_local": "1"})
+    assert r.status_code == 200 and r.json()["audio_path"].startswith(str(tmp_path / "local"))
+
+
+def test_validation_422(client):
+    c, _ = client
+    f = {"file": ("lec.wav", wav_bytes(), "audio/wav")}
+    assert c.post("/api/jobs", files=f, data={"type": "bogus"}).status_code == 422
+    assert c.post("/api/jobs", files=f, data={"lang": "english"}).status_code == 422
+    j = c.post("/api/jobs", files=f, data={"lang": "th"}).json()
+    assert c.patch(f"/api/jobs/{j['id']}", json={"type": "x"}).status_code == 422
+    assert c.patch(f"/api/jobs/{j['id']}", json={"lang": "EN!"}).status_code == 422
+    assert c.patch(f"/api/jobs/{j['id']}", json={"lang": "auto", "type": "memo"}).status_code == 200
+
+
+def test_settings_validation_and_move_rejected_while_recording(client, tmp_path):
+    c, db = client
+    assert c.put("/api/settings", json={"audio_dir": ""}).status_code == 422
+    assert c.put("/api/settings", json={"audio_dir": "rel/path"}).status_code == 422
+    assert c.put("/api/settings", json={"vault_path": str(tmp_path / "nonexistent")}).status_code == 422
+    db.create_job(title="r", type="memo", course=None, lang="auto", audio_path=None, status="recording")
+    r = c.put("/api/settings", json={"audio_dir": str(tmp_path / "other"), "move_existing": True})
+    assert r.status_code == 409
+    assert c.get("/api/settings").json()["audio_dir"] == str(tmp_path / "audio")
+
+
+def test_peaks_timeout_422(client, monkeypatch):
+    import subprocess
+    from lecturesum import peaks
+    c, _ = client
+    j = c.post("/api/jobs", files={"file": ("lec.wav", wav_bytes(), "audio/wav")}).json()
+    def boom(*a, **k): raise subprocess.TimeoutExpired("ffmpeg", 1)
+    monkeypatch.setattr(peaks, "compute", boom)
+    assert c.get(f"/api/jobs/{j['id']}/peaks").status_code == 422
+
+
+def test_sse_stops_when_closing(client):
+    from lecturesum import events
+    c, _ = client
+    events.closing.set()  # a stream opened now must end instead of looping forever
+    with c.stream("GET", "/api/events") as r:
+        assert r.status_code == 200
+        assert list(r.iter_text()) == []

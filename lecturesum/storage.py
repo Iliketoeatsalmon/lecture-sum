@@ -99,18 +99,31 @@ def allocate(audio_dir: str, job_id: str, ext: str) -> Path:
 def import_file(src: Path, audio_dir: str, job_id: str) -> Path:
     ext = Path(src).suffix.lstrip(".") or "bin"
     dst = allocate(audio_dir, job_id, ext)
-    shutil.copy2(src, dst)
+    try:
+        shutil.copy2(src, dst)
+    except BaseException:
+        _unlink(dst)
+        raise
     return dst
+
+
+def _unlink(p) -> None:
+    try:
+        os.unlink(p)
+    except OSError:
+        pass
 
 
 def is_reachable(path: str | None) -> bool:
     return bool(path) and Path(path).exists()
 
 
-def move_all(paths: list[str], new_dir: str, on_progress) -> dict[str, str]:
+def move_all(paths: list[str], new_dir: str, on_progress, on_moved=None) -> dict[str, str]:
     """Move audio files into new_dir, keeping their <YYYY-MM>/<file> layout.
 
     on_progress receives one argument, a (done, total) tuple, after each path.
+    on_moved(old, new) is called right after each file lands, so callers can
+    persist progress even if a later file fails; a partial destination is removed.
     Missing source paths are skipped (absent from the result) but still count
     toward progress so the callback reaches total.
     """
@@ -123,7 +136,14 @@ def move_all(paths: list[str], new_dir: str, on_progress) -> dict[str, str]:
         if src.exists():
             dst = root / src.parent.name / src.name
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(src), str(dst))
+            try:
+                shutil.move(str(src), str(dst))
+            except BaseException:
+                if src.exists():
+                    _unlink(dst)
+                raise
             result[old] = str(dst)
+            if on_moved:
+                on_moved(old, str(dst))
         on_progress((done, total))
     return result

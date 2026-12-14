@@ -29,9 +29,13 @@ class Job:
     progress: float; error: str | None; audio_path: str | None; duration: float
     created_at: str; language: str | None; segments: list | None; summary_md: str | None
     note_path: str | None; transcript_note_path: str | None; mime: str | None
+    segment_count: int = 0
 
 
-_JOB_FIELDS = {f.name for f in fields(Job)}
+_JOB_FIELDS = {f.name for f in fields(Job)} - {"segment_count"}
+_LIST_COLS = ("id, title, type, course, lang, status, progress, error, audio_path, duration, created_at,"
+              " language, NULL AS segments, summary_md, note_path, transcript_note_path, mime,"
+              " COALESCE(json_array_length(segments), 0) AS segment_count")
 
 
 class DB:
@@ -47,6 +51,8 @@ class DB:
     def _to_job(row: sqlite3.Row) -> Job:
         d = dict(row)
         d["segments"] = json.loads(d["segments"]) if d["segments"] is not None else None
+        if "segment_count" not in d:
+            d["segment_count"] = len(d["segments"] or [])
         return Job(**d)
 
     def _get(self, job_id: str) -> Job | None:
@@ -77,13 +83,24 @@ class DB:
             where.append("type = ?"); args.append(type)
         if course is not None:
             where.append("course = ?"); args.append(course)
-        sql = "SELECT * FROM jobs"
+        sql = f"SELECT {_LIST_COLS} FROM jobs"
         if where:
             sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
         args.append(limit)
         with self._lock:
             return [self._to_job(r) for r in self._conn.execute(sql, args).fetchall()]
+
+    def any_busy(self) -> bool:
+        with self._lock:
+            return self._conn.execute(
+                "SELECT EXISTS(SELECT 1 FROM jobs WHERE status IN ('transcribing','summarizing','recording'))"
+            ).fetchone()[0] == 1
+
+    def any_recording(self) -> bool:
+        with self._lock:
+            return self._conn.execute(
+                "SELECT EXISTS(SELECT 1 FROM jobs WHERE status = 'recording')").fetchone()[0] == 1
 
     def update(self, job_id, **fields_) -> Job:
         unknown = set(fields_) - (_JOB_FIELDS - {"id"})

@@ -74,3 +74,28 @@ def test_start_processes_queue(env):
         time.sleep(0.05)
     w.stop()
     assert db.get(j.id).status == "done"
+
+
+def test_retry_after_note_write_failure_reuses_summary(env):
+    db, audio, tmp = env
+    vault = tmp / "vault"; vault.mkdir(); config.save({"vault_path": str(vault)})
+    j = db.create_job(title="L1", type="lecture", course=None, lang="auto", audio_path=str(audio))
+    calls = []
+    def summ(**k): calls.append(1); return "# s"
+    def bad_notes(**k): raise OSError("disk")
+    Worker(db, backend=FakeBackend(), summarize=summ, write_notes=bad_notes).process(db.get(j.id))
+    assert db.get(j.id).status == "error" and db.get(j.id).summary_md == "# s"
+    w = Worker(db, backend=FakeBackend(), summarize=summ)
+    w.retry(j.id); w.process(db.get(j.id))
+    assert db.get(j.id).status == "done" and len(calls) == 1
+    w.retry(j.id)  # retry from done re-summarizes
+    assert db.get(j.id).summary_md is None
+
+
+def test_whisper_rate_save_failure_keeps_segments(env, monkeypatch):
+    db, audio, _ = env
+    j = db.create_job(title="L1", type="lecture", course=None, lang="auto", audio_path=str(audio))
+    def boom(patch): raise OSError("ro")
+    monkeypatch.setattr(config, "save", boom)
+    Worker(db, backend=FakeBackend(), summarize=lambda **k: "#").process(db.get(j.id))
+    g = db.get(j.id); assert g.status == "done" and g.segments

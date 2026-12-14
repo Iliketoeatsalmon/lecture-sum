@@ -9,6 +9,7 @@ from pathlib import Path
 
 from . import config
 
+TYPES = ("lecture", "meeting", "memo")
 PROMPT_DIR = Path(__file__).resolve().parent / "prompts"
 
 
@@ -47,6 +48,13 @@ def transcript_lines(segments):
 
 def sanitize_title(t):
     return t.replace("/", "-").replace(":", "-").strip()
+
+
+def sanitize_course(c):
+    c = sanitize_title(c.replace("\\", "-")).lstrip(".").strip()
+    if not c or ".." in c:
+        raise CliError("ชื่อวิชาไม่ถูกต้อง")
+    return c
 
 
 # ---------- probing ----------
@@ -90,6 +98,7 @@ def resolve_output_dir(vault, type_, course, folders):
     elif type_ == "memo":
         d = vault / folders["memo"]
     elif course:
+        course = sanitize_course(course)
         res = vault / folders["lecture"]
         matches = []
         if res.is_dir():
@@ -119,6 +128,8 @@ def unique_names(out_dir, date, title):
 
 # ---------- summarize ----------
 def build_prompt(type_, title, course, date, language):
+    if type_ not in TYPES:
+        raise ValueError(f"unknown type: {type_}")
     text = (PROMPT_DIR / f"{type_}.md").read_text(encoding="utf-8")
     for k, v in {"{title}": title, "{course}": course or "-", "{date}": date, "{language}": language}.items():
         text = text.replace(k, v)

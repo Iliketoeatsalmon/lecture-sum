@@ -14,7 +14,7 @@ async function req(method, path, body) {
   catch (e) { throw { status: 0, detail: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' }; }
   let data = null;
   try { data = await res.json(); } catch (e) { /* empty body */ }
-  if (!res.ok) throw { status: res.status, detail: detailText(data && data.detail, res.statusText) };
+  if (!res.ok) throw { status: res.status, detail: detailText(data && data.detail, res.statusText), storage: data && data.storage };
   return data;
 }
 
@@ -52,7 +52,7 @@ export function upload(path, form, onProgress) {
     x.onload = () => {
       let d = null; try { d = JSON.parse(x.responseText); } catch (e) { /* ignore */ }
       if (x.status >= 200 && x.status < 300) resolve(d);
-      else reject({ status: x.status, detail: detailText(d && d.detail, 'ผิดพลาด') });
+      else reject({ status: x.status, detail: detailText(d && d.detail, 'ผิดพลาด'), storage: d && d.storage });
     };
     x.send(form);
   });

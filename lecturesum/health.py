@@ -8,7 +8,6 @@ import time
 
 from .transcribe import get_backend
 
-_TTL = 600.0
 _claude_cache: tuple[float, dict] | None = None
 _lock = threading.Lock()
 _models: dict[str, dict] = {}
@@ -55,7 +54,7 @@ def claude_status(refresh: bool = False) -> dict:
     """Never blocks: cached result if fresh, else 'checking' + one background check."""
     global _checking, _last_thread
     with _lock:
-        if not refresh and _claude_cache and time.monotonic() - _claude_cache[0] < _TTL:
+        if not refresh and _claude_cache:
             return _claude_cache[1]
         installed = shutil.which("claude") is not None
         if not _checking:
@@ -63,6 +62,13 @@ def claude_status(refresh: bool = False) -> dict:
             _last_thread = threading.Thread(target=_bg, daemon=True)
             _last_thread.start()
     return {"installed": installed, "ok": None, "state": "checking", "detail": ""}
+
+
+def invalidate_claude() -> None:
+    """Drop the cached claude status (called when a summary fails)."""
+    global _claude_cache
+    with _lock:
+        _claude_cache = None
 
 
 def wait_for_check(timeout: float = 5.0) -> None:

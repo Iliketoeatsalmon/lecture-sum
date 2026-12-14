@@ -6,7 +6,7 @@ import logging
 import threading
 import time
 
-from . import config, core, events, storage
+from . import config, core, events, health, storage
 from .db import DB, Job
 
 log = logging.getLogger(__name__)
@@ -52,7 +52,9 @@ class Worker:
             self._wake.clear()
 
     def retry(self, job_id: str) -> None:
-        self._set(job_id, status="queued", error=None, progress=0.0)
+        prev = self.db.get(job_id)
+        extra = {} if prev and prev.status == "error" else {"summary_md": None}
+        self._set(job_id, status="queued", error=None, progress=0.0, **extra)
         self.wake()
 
     # --- helpers
@@ -91,7 +93,10 @@ class Worker:
             ticker.join(timeout=1)
         elapsed = time.monotonic() - t0
         if duration > 0:
-            config.save({"whisper_rate": elapsed / duration})
+            try:
+                config.save({"whisper_rate": elapsed / duration})
+            except Exception:
+                log.warning("could not save whisper_rate", exc_info=True)
         return core.clean_segments(result["segments"]), result.get("language") or (lang or "")
 
     # --- main
@@ -128,15 +133,18 @@ class Worker:
             self._set(job.id, segments=segments, language=language, progress=1.0)
 
         self._set(job.id, status="summarizing", error=None)
-        text = "\n".join(core.transcript_lines(segments))
-        summarize = self._summarize or core.summarize
-        try:
-            summary = summarize(type_=job.type, title=job.title, course=job.course, date=date,
-                                language=language, transcript_text=text, model=cfg["claude_model"])
-        except core.SummaryError as e:
-            self._set(job.id, status="error", error=str(e))
-            return
-        self._set(job.id, summary_md=summary)
+        summary = job.summary_md
+        if not summary:
+            text = "\n".join(core.transcript_lines(segments))
+            summarize = self._summarize or core.summarize
+            try:
+                summary = summarize(type_=job.type, title=job.title, course=job.course, date=date,
+                                    language=language, transcript_text=text, model=cfg["claude_model"])
+            except core.SummaryError as e:
+                health.invalidate_claude()
+                self._set(job.id, status="error", error=str(e))
+                return
+            self._set(job.id, summary_md=summary)
 
         fields = {}
         if cfg.get("vault_path"):
