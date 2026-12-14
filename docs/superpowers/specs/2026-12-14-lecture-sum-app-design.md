@@ -79,7 +79,7 @@ lecture_sum.py         # shim เรียก lecturesum.__main__ เพื่�
 
 ## 5. ข้อมูล
 
-- ที่เก็บแอป: `~/Library/Application Support/LectureSum/` → `lecturesum.db`, `app.lock`, `logs/`
+- ที่เก็บแอป: `~/Library/Application Support/LectureSum/` → `lecturesum.db`, `settings.json`, `app.lock`, `logs/` (override ทั้งโฟลเดอร์ด้วย env `LECTURE_SUM_HOME` สำหรับเทสต์)
 - **ที่เก็บเสียง:** ผู้ใช้เลือกได้ในตั้งค่า (ค่าเริ่มต้น `~/Music/LectureSum`) เช่น `/Volumes/Samsung T7/LectureSum`
 - transcript cache เก็บใน DB (ไม่พึ่งไฟล์เสียง) → อ่านสรุป/transcript ได้แม้ SSD ไม่ได้เสียบ
 
@@ -88,7 +88,7 @@ lecture_sum.py         # shim เรียก lecturesum.__main__ เพื่�
 
 ตาราง `pins`: `job_id, t_seconds, label` (กด ⌘B ระหว่างอัด)
 
-ตาราง `settings` (key/value): `vault_path, audio_dir, default_lang, theme(auto|light|dark), courses(json: name, color, obsidian_folder)`
+`settings.json` (ไม่ใช่ตารางใน DB — CLI อ่านได้ตรงๆ): `vault_path, audio_dir, default_lang, theme(auto|light|dark), courses[{name, color}], folders{lecture, meeting, memo}` (โฟลเดอร์ปลายทางใน vault; ค่าเริ่มต้นทั่วไป `Lectures` / `Meetings` / `Voice Memos` — ผู้ใช้ที่ใช้โครง PARA ตั้งเป็น `04 - Resources` / `01 - Projects/Meetings` / `02 - Ideas`), `whisper_rate` (วินาทีประมวลผลต่อวินาทีเสียง ล่าสุด ใช้ประมาณ progress), `onboarded`
 
 ## 6. การทำงานหลัก
 
@@ -128,7 +128,7 @@ lecture_sum.py         # shim เรียก lecturesum.__main__ เพื่�
 
 ### 6.7 ตั้งค่า + ครั้งแรก
 เปิดครั้งแรก → หน้าต้อนรับ 3 ขั้น: เลือก Obsidian vault (ข้ามได้) → เลือกที่เก็บเสียง → ตรวจ `claude` (ติดตั้ง + ล็อกอินหรือยัง ด้วยการเรียกสั้นๆ 1 ครั้ง) และดาวน์โหลดโมเดล Whisper (~1.6GB, มี progress)
-หน้าตั้งค่า: vault, ที่เก็บเสียง, ภาษาเริ่มต้น, ธีม, จัดการวิชา (ชื่อ, สี, โฟลเดอร์ใน vault — เลือกจากโฟลเดอร์ที่มีอยู่ใน `04 - Resources` ได้)
+หน้าตั้งค่า: vault, ที่เก็บเสียง, ภาษาเริ่มต้น, ธีม, จัดการวิชา (ชื่อ, สี — แนะนำจากโฟลเดอร์ที่มีอยู่ใน `<vault>/<folders.lecture>`) และโฟลเดอร์ปลายทางของแต่ละประเภท
 
 ### 6.8 ธีม
 `auto | light | dark` เก็บใน settings, สลับได้จากแถบข้าง, ผิวกระจกตาม mockup (CSS tokens แยก light/dark)
@@ -140,7 +140,7 @@ lecture_sum.py         # shim เรียก lecturesum.__main__ เพื่�
 |---|---|---|
 | GET | `/api/status` | เวอร์ชัน, claude พร้อมไหม, โมเดลพร้อมไหม, storage status |
 | GET/PUT | `/api/settings` | อ่าน/บันทึกตั้งค่า |
-| GET | `/api/courses/suggest` | โฟลเดอร์ใน `<vault>/04 - Resources` |
+| GET | `/api/courses/suggest` | โฟลเดอร์ย่อยใน `<vault>/<folders.lecture>` |
 | GET | `/api/jobs?type=&course=&limit=` | รายการ |
 | POST | `/api/jobs` (multipart: file + meta) | นำเข้าไฟล์ |
 | GET/PATCH/DELETE | `/api/jobs/{id}` | รายละเอียด/แก้ชื่อ-วิชา/ลบ |
