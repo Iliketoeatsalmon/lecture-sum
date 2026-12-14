@@ -73,21 +73,29 @@ def _used_bytes(p: Path) -> int:
     return total
 
 
+_last_used: dict[str, int] = {}
+
+
 def status(audio_dir: str, timeout: float = 3.0) -> StorageStatus:
     p = Path(audio_dir).expanduser()
     name, _ = _volume(p)
 
     def probe():
         avail = _available(p)
-        free = shutil.disk_usage(_nearest_existing(p)).free if avail else 0
-        return avail, free, _used_bytes(p)
+        return avail, (shutil.disk_usage(_nearest_existing(p)).free if avail else 0)
 
     ok, res, pending = fs_guard.timed_out(probe, timeout, key=("status", str(p)))
     if not ok:  # blocked on a macOS folder-permission prompt (pending) or failed
         return StorageStatus(path=audio_dir, available=False, volume_name=name,
                              free_bytes=0, used_bytes=0, pending=pending)
+    # the (possibly slow) size scan is separate: a big SSD is slow, not permission-pending
+    uok, used, _ = fs_guard.timed_out(lambda: _used_bytes(p), timeout, key=("used", str(p)))
+    if uok:
+        _last_used[str(p)] = used
+    else:
+        used = _last_used.get(str(p), 0)
     return StorageStatus(path=audio_dir, available=res[0], volume_name=name,
-                         free_bytes=res[1], used_bytes=res[2])
+                         free_bytes=res[1], used_bytes=used)
 
 
 def _require(p: Path) -> None:
@@ -105,16 +113,23 @@ def allocate(audio_dir: str, job_id: str, ext: str) -> Path:
     root = Path(audio_dir).expanduser()
 
     def prepare():
-        _require(root)
-        return _month_dir(root)
+        try:
+            _require(root)
+            return "ok", _month_dir(root)
+        except StorageUnavailable as e:
+            return "unavailable", str(e)
+        except OSError as e:  # PermissionError, read-only volume, ...
+            return "oserror", f"เขียนที่เก็บเสียงไม่ได้: {e.strerror or e}"
 
-    ok, month, pending = fs_guard.timed_out(prepare, key=("alloc", str(root)))
+    ok, res, pending = fs_guard.timed_out(prepare, key=("alloc", str(root)))
     if pending:
         raise StorageUnavailable("รออนุญาตให้ Lecture Sum เข้าถึงโฟลเดอร์ (ดูหน้าต่างของ macOS)")
     if not ok:
-        _require(root)  # re-raise the real StorageUnavailable (or fall through to an OSError)
-        raise StorageUnavailable(f"สร้างโฟลเดอร์เก็บเสียงไม่ได้: {root}")
-    return month / f"{job_id}.{ext}"
+        raise StorageUnavailable(f"เข้าถึงที่เก็บเสียงไม่ได้: {root}")
+    kind, val = res
+    if kind != "ok":
+        raise StorageUnavailable(val)
+    return val / f"{job_id}.{ext}"
 
 
 def import_file(src: Path, audio_dir: str, job_id: str) -> Path:

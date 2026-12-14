@@ -204,8 +204,23 @@ def test_fs_guard_timeout_and_suggest_pending(tmp_path, monkeypatch):
     assert st.pending and not st.available
 
 
-def test_fs_guard_single_flight():
+def test_fs_guard_concurrent_callers_share_result():
     import threading, time
+    from lecturesum import fs_guard
+    fs_guard._cache.clear(); fs_guard._inflight.clear()
+    calls, out = [], []
+
+    def fn():
+        calls.append(1)
+        time.sleep(0.2)
+        return "x"
+    ts = [threading.Thread(target=lambda: out.append(fs_guard.timed_out(fn, 2, key="k"))) for _ in range(2)]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert out == [(True, "x", False)] * 2 and len(calls) == 1
+
+
+def test_fs_guard_slow_then_late_cache():
+    import time
     from lecturesum import fs_guard
     fs_guard._cache.clear(); fs_guard._inflight.clear()
     calls = []
@@ -214,10 +229,18 @@ def test_fs_guard_single_flight():
         calls.append(1)
         time.sleep(0.4)
         return "x"
-    assert fs_guard.timed_out(slow, 0.05, key="k") == (False, None, True)
-    n = threading.active_count()
-    assert fs_guard.timed_out(slow, 0.05, key="k") == (False, None, True)  # no new thread
-    assert threading.active_count() == n and len(calls) == 1
-    time.sleep(0.6)
-    assert fs_guard.timed_out(slow, 0.05, key="k") == (True, "x", False)  # late result cached
+    assert fs_guard.timed_out(slow, 0.05, key="k2") == (False, None, True)
+    assert fs_guard.timed_out(slow, 0.05, key="k2") == (False, None, True)
     assert len(calls) == 1
+    time.sleep(0.6)
+    assert fs_guard.timed_out(slow, 0.05, key="k2") == (True, "x", False)
+    assert len(calls) == 1
+
+
+def test_slow_used_scan_not_pending(tmp_path, monkeypatch):
+    import time
+    from lecturesum import storage, fs_guard
+    fs_guard._cache.clear(); fs_guard._inflight.clear()
+    monkeypatch.setattr(storage, "_used_bytes", lambda p: time.sleep(0.5) or 7)
+    st = storage.status(str(tmp_path), timeout=0.1)
+    assert st.available and not st.pending and st.used_bytes == 0

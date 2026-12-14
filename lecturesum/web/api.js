@@ -12,7 +12,7 @@ async function req(method, path, body) {
   let res;
   try { res = await fetch(path, opt); }
   catch (e) { throw { status: 0, detail: 'เชื่อมต่อเซิร์ฟเวอร์ไม่ได้' }; }
-  if (res.headers.get('X-Vault-Pending') === '1' && window.LS) window.LS.state.vaultPending = true;
+  if (path.startsWith('/api/courses/suggest') && window.LS) window.LS.state.vaultPending = res.headers.get('X-Vault-Pending') === '1';
   let data = null;
   try { data = await res.json(); } catch (e) { /* empty body */ }
   if (!res.ok) throw { status: res.status, detail: detailText(data && data.detail, res.statusText), storage: data && data.storage };
