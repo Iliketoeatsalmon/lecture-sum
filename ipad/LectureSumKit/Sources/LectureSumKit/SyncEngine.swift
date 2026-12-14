@@ -45,17 +45,27 @@ struct TransportSource: FeedSource {
 public actor SyncEngine {
     public private(set) var state: SyncState = .connecting
     private let store: LocalStore
-    private let transport: Transport
+    private let transport: Transport?
+    private var inflight: Task<Int, Error>?
     private let apply: FeedApply
     private let pdfDir: URL
     private let hub = EventHub()
     /// Hook run after every successful pull (push of pending changes is added by a later task).
-    public var afterPull: (@Sendable () async -> Void)?
+    private var afterPull: (@Sendable () async -> Void)?
 
     public init(store: LocalStore, transport: Transport, pdfDir: URL, orphanInkDir: URL) {
         self.store = store; self.transport = transport; self.pdfDir = pdfDir
         self.apply = FeedApply(store: store, source: TransportSource(transport: transport),
                                pdfDir: pdfDir, orphanInkDir: orphanInkDir)
+    }
+
+    init(store: LocalStore, apply: FeedApply) {
+        self.store = store; self.transport = nil; self.apply = apply; self.pdfDir = apply.pdfDir
+    }
+
+    private func tr() throws -> Transport {
+        guard let transport else { throw SyncError.noHost }
+        return transport
     }
 
     public func setAfterPull(_ f: (@Sendable () async -> Void)?) { afterPull = f }
@@ -69,10 +79,16 @@ public actor SyncEngine {
 
     @discardableResult
     public func pullOnce(wait: Int = 0) async throws -> Int {
-        let hub = self.hub
-        let (n, evs) = try await apply.pull(wait: wait) { hub.emit($0) }
-        _ = evs
-        return n
+        if let t = inflight { return try await join(t) }
+        let hub = self.hub, apply = self.apply
+        let t = Task { try await apply.pull(wait: wait) { hub.emit($0) }.0 }
+        inflight = t
+        defer { inflight = nil }
+        return try await join(t)
+    }
+
+    private func join(_ t: Task<Int, Error>) async throws -> Int {
+        try await withTaskCancellationHandler { try await t.value } onCancel: { t.cancel() }
     }
 
     public func runForeground() async {
@@ -80,7 +96,7 @@ public actor SyncEngine {
         while !Task.isCancelled {
             set(.connecting)
             do {
-                let host = try await transport.selectHost()
+                let host = try await tr().selectHost()
                 set(.online(host))
                 while !Task.isCancelled {
                     try await pullOnce(wait: 25)
@@ -115,13 +131,13 @@ public actor SyncEngine {
     }
 
     private func detail(_ path: String) async throws -> Data {
-        let (st, data, _) = try await transport.request("GET", path)
+        let (st, data, _) = try await tr().request("GET", path)
         if st == 401 { throw SyncError.unauthorized }
         guard st == 200 else { throw SyncError.http(st, String(decoding: data.prefix(200), as: UTF8.self)) }
         return data
     }
 
     public func downloadPDF(docId: String, to dest: URL) async throws {
-        try await transport.download(path: "/documents/\(docId)/file", to: dest)
+        try await tr().download(path: "/documents/\(docId)/file", to: dest)
     }
 }

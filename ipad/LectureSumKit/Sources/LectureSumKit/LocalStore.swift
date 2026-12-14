@@ -192,6 +192,23 @@ public final class LocalStore: @unchecked Sendable {
         }
     }
 
+    /// Atomic: writes only if no dirty local page exists. Returns whether it wrote.
+    public func putInkIfNotDirty(_ p: InkPage) throws -> Bool {
+        try locked {
+            try db.exec("INSERT INTO ink(doc_id, page, data, updated_at, dirty) VALUES(?,?,?,?,?) ON CONFLICT(doc_id, page) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at, dirty=excluded.dirty WHERE ink.dirty=0",
+                        [.text(p.docId), .int(Int64(p.page)), .blob(p.data), .text(p.updatedAt), SQLValue(p.dirty)])
+            return try db.query("SELECT changes()") { $0.int(0) }.first == 1
+        }
+    }
+
+    /// Atomic: deletes only a non-dirty page. Returns whether a row was deleted.
+    public func deleteInkIfNotDirty(docId: String, page: Int) throws -> Bool {
+        try locked {
+            try db.exec("DELETE FROM ink WHERE doc_id=? AND page=? AND dirty=0", [.text(docId), .int(Int64(page))])
+            return try db.query("SELECT changes()") { $0.int(0) }.first == 1
+        }
+    }
+
     public func deleteInk(docId: String, page: Int) throws {
         try locked { try db.exec("DELETE FROM ink WHERE doc_id=? AND page=?", [.text(docId), .int(Int64(page))]) }
     }
