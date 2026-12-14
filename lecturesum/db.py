@@ -1,0 +1,152 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+import uuid
+from dataclasses import dataclass, fields
+from datetime import datetime
+from pathlib import Path
+
+STATUSES = ("recording", "queued", "transcribing", "summarizing", "done", "error", "interrupted")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS jobs (
+    id TEXT PRIMARY KEY, title TEXT NOT NULL, type TEXT NOT NULL, course TEXT,
+    lang TEXT NOT NULL, status TEXT NOT NULL, progress REAL NOT NULL DEFAULT 0.0,
+    error TEXT, audio_path TEXT, duration REAL NOT NULL DEFAULT 0.0,
+    created_at TEXT NOT NULL, language TEXT, segments TEXT, summary_md TEXT,
+    note_path TEXT, transcript_note_path TEXT, mime TEXT
+);
+CREATE TABLE IF NOT EXISTS pins (job_id TEXT NOT NULL, t REAL NOT NULL, label TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS peaks (job_id TEXT PRIMARY KEY, data TEXT NOT NULL);
+"""
+
+
+@dataclass
+class Job:
+    id: str; title: str; type: str; course: str | None; lang: str; status: str
+    progress: float; error: str | None; audio_path: str | None; duration: float
+    created_at: str; language: str | None; segments: list | None; summary_md: str | None
+    note_path: str | None; transcript_note_path: str | None; mime: str | None
+
+
+_JOB_FIELDS = {f.name for f in fields(Job)}
+
+
+class DB:
+    def __init__(self, path: Path):
+        self._lock = threading.Lock()
+        self._conn = sqlite3.connect(str(path), check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.executescript(SCHEMA)
+        self._conn.commit()
+
+    @staticmethod
+    def _to_job(row: sqlite3.Row) -> Job:
+        d = dict(row)
+        d["segments"] = json.loads(d["segments"]) if d["segments"] is not None else None
+        return Job(**d)
+
+    def _get(self, job_id: str) -> Job | None:
+        row = self._conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        return self._to_job(row) if row else None
+
+    def create_job(self, *, title, type, course, lang, audio_path, status="queued", duration=0.0, mime=None) -> Job:
+        if status not in STATUSES:
+            raise ValueError(f"bad status: {status}")
+        job_id = uuid.uuid4().hex[:12]
+        created = datetime.now().isoformat(timespec="microseconds")
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO jobs (id, title, type, course, lang, status, audio_path, duration, mime, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (job_id, title, type, course, lang, status, audio_path, duration, mime, created),
+            )
+            self._conn.commit()
+            return self._get(job_id)
+
+    def get(self, job_id) -> Job | None:
+        with self._lock:
+            return self._get(job_id)
+
+    def list(self, *, type=None, course=None, limit=50) -> list[Job]:
+        where, args = [], []
+        if type is not None:
+            where.append("type = ?"); args.append(type)
+        if course is not None:
+            where.append("course = ?"); args.append(course)
+        sql = "SELECT * FROM jobs"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY created_at DESC, rowid DESC LIMIT ?"
+        args.append(limit)
+        with self._lock:
+            return [self._to_job(r) for r in self._conn.execute(sql, args).fetchall()]
+
+    def update(self, job_id, **fields_) -> Job:
+        unknown = set(fields_) - (_JOB_FIELDS - {"id"})
+        if unknown:
+            raise ValueError(f"unknown fields: {sorted(unknown)}")
+        if "status" in fields_ and fields_["status"] not in STATUSES:
+            raise ValueError(f"bad status: {fields_['status']}")
+        if fields_.get("segments") is not None:
+            fields_["segments"] = json.dumps(fields_["segments"], ensure_ascii=False)
+        with self._lock:
+            if fields_:
+                assignments = ", ".join(f"{k} = ?" for k in fields_)
+                self._conn.execute(f"UPDATE jobs SET {assignments} WHERE id = ?", (*fields_.values(), job_id))
+                self._conn.commit()
+            job = self._get(job_id)
+            if job is None:
+                raise KeyError(job_id)
+            return job
+
+    def delete(self, job_id) -> None:
+        with self._lock:
+            self._conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+            self._conn.execute("DELETE FROM pins WHERE job_id = ?", (job_id,))
+            self._conn.execute("DELETE FROM peaks WHERE job_id = ?", (job_id,))
+            self._conn.commit()
+
+    def next_queued(self) -> Job | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM jobs WHERE status = 'queued' ORDER BY created_at ASC, rowid ASC LIMIT 1"
+            ).fetchone()
+            return self._to_job(row) if row else None
+
+    def recover(self) -> None:
+        with self._lock:
+            self._conn.execute(
+                "UPDATE jobs SET status = 'queued', progress = 0 WHERE status IN ('transcribing', 'summarizing')"
+            )
+            self._conn.execute("UPDATE jobs SET status = 'interrupted' WHERE status = 'recording'")
+            self._conn.commit()
+
+    def add_pin(self, job_id, t_seconds: float, label: str = "") -> None:
+        with self._lock:
+            self._conn.execute("INSERT INTO pins (job_id, t, label) VALUES (?, ?, ?)", (job_id, t_seconds, label))
+            self._conn.commit()
+
+    def pins(self, job_id) -> list[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT t, label FROM pins WHERE job_id = ? ORDER BY t ASC", (job_id,)
+            ).fetchall()
+            return [{"t": r["t"], "label": r["label"]} for r in rows]
+
+    def set_peaks(self, job_id, peaks: list[float]) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO peaks (job_id, data) VALUES (?, ?)"
+                " ON CONFLICT(job_id) DO UPDATE SET data = excluded.data",
+                (job_id, json.dumps(peaks)),
+            )
+            self._conn.commit()
+
+    def get_peaks(self, job_id) -> list[float] | None:
+        with self._lock:
+            row = self._conn.execute("SELECT data FROM peaks WHERE job_id = ?", (job_id,)).fetchone()
+            return json.loads(row["data"]) if row else None
