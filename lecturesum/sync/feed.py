@@ -1,0 +1,52 @@
+"""Change feed: collapse the raw `changes` log into one item per entity."""
+from __future__ import annotations
+
+from dataclasses import asdict
+
+from ..api_courses import course_dict
+from ..api_jobs import job_to_dict
+
+
+def doc_dict(catalog, d, *, with_pack: bool = False) -> dict:
+    c = catalog.course(d.course_id)
+    out = {**asdict(d), "course_name": c.name if c else None}
+    if not with_pack:
+        out.pop("pack_md", None)
+    return out
+
+
+def _data(db, catalog, entity: str, eid: str):
+    if entity == "course":
+        c = catalog.course(eid)
+        return course_dict(c, catalog.counts()) if c else None
+    if entity == "document":
+        d = catalog.document(eid)
+        return doc_dict(catalog, d) if d else None
+    if entity == "job":
+        j = db.get(eid)
+        return job_to_dict(j, db) if j else None
+    if entity == "ink":
+        doc_id, _, page = eid.rpartition(":")
+        with db.lock:
+            r = db.conn.execute("SELECT updated_at, length(data) AS n FROM ink WHERE doc_id=? AND page=?",
+                                (doc_id, int(page) if page.isdigit() else -1)).fetchone()
+        return {"doc_id": doc_id, "page": int(page), "updated_at": r["updated_at"], "size": r["n"]} if r else None
+    return None
+
+
+def changes(db, catalog, since: int, limit: int = 500) -> dict:
+    limit = max(1, min(int(limit), 1000))
+    with db.lock:
+        rows = db.conn.execute("SELECT seq, entity, entity_id, op FROM changes WHERE seq>? ORDER BY seq LIMIT ?",
+                               (since, limit + 1)).fetchall()
+    more = len(rows) > limit
+    rows = rows[:limit]
+    last: dict[tuple, tuple] = {}
+    for r in rows:
+        last.pop((r["entity"], r["entity_id"]), None)
+        last[(r["entity"], r["entity_id"])] = (r["seq"], r["op"])
+    items = []
+    for (entity, eid), (_, op) in sorted(last.items(), key=lambda kv: kv[1][0]):
+        data = None if op == "delete" else _data(db, catalog, entity, eid)
+        items.append({"entity": entity, "id": eid, "op": "upsert" if data is not None else "delete", "data": data})
+    return {"cursor": rows[-1]["seq"] if rows else since, "more": more, "items": items}
