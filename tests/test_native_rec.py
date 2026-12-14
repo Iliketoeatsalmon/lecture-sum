@@ -1,4 +1,5 @@
 import io
+import struct
 import threading
 import time
 
@@ -10,21 +11,31 @@ from lecturesum.server import create_app
 from lecturesum.worker import Worker
 
 
+def pcm(amp):
+    return struct.pack("<800h", *([amp, -amp] * 400))
+
+
 class FakeProc:
-    def __init__(self, lines, stderr="", rc=0, block=True):
+    pid = 0
+
+    def __init__(self, chunks, stderr=b"", rc=0, block=True, fail_reads=0):
         self.q = threading.Event()
-        self.rc = rc
-        self.lines = lines
-        self.block = block
-        self.stderr = io.StringIO(stderr)
+        self.rc, self.chunks, self.block, self.fail_reads = rc, list(chunks), block, fail_reads
+        self.err = io.BytesIO(stderr)
         self.stdin = self
-        self.stdout = self._out()
+        self.stdout = self
+        self.stderr = self.err
         self.written = []
 
-    def _out(self):
-        yield from self.lines
+    def read(self, n):
+        if self.fail_reads:
+            self.fail_reads -= 1
+            raise OSError("boom")
+        if self.chunks:
+            return self.chunks.pop(0)
         if self.block:
             self.q.wait(5)
+        return b""
 
     def write(self, s):
         self.written.append(s)
@@ -61,26 +72,26 @@ def wait_for(client, state):
 
 def test_start_pin_stop(env):
     client, db, mp = env
-    proc = FakeProc(["frame:0\n", "lavfi.astats.Overall.RMS_level=-30.0\n"])
+    proc = FakeProc([pcm(1000)], fail_reads=2)
     cmds = []
     mp.setattr(native_rec.subprocess, "Popen", lambda cmd, **kw: cmds.append(cmd) or proc)
     j = client.post("/api/native/start", json={"type": "lecture"}).json()
     assert j["status"] == "recording" and j["audio_path"].endswith(".m4a")
     assert ":default" in cmds[0]
     s = wait_for(client, "recording")
-    assert abs(s["level"] - 0.5) < 1e-6 and s["job_id"] == j["id"]
+    assert 0.4 < s["level"] < 0.6 and s["job_id"] == j["id"]  # reader survived read errors
     assert client.post("/api/native/start", json={"type": "lecture"}).status_code == 409
     assert client.post("/api/native/pin", json={"label": "x"}).status_code == 200
     assert len(db.pins(j["id"])) == 1
     open(j["audio_path"], "wb").write(b"data")
     r = client.post("/api/native/stop").json()
-    assert proc.written == ["q\n"] and r["status"] == "queued" and r["duration"] == 30.0
+    assert proc.written == [b"q\n"] and r["status"] == "queued" and r["duration"] == 30.0
     assert client.get("/api/native/status").json()["state"] == "idle"
 
 
 def test_early_exit_permission(env):
     client, db, mp = env
-    proc = FakeProc([], stderr="not authorized", rc=1, block=False)
+    proc = FakeProc([], stderr=b"not authorized", rc=1, block=False)
     mp.setattr(native_rec.subprocess, "Popen", lambda cmd, **kw: proc)
     client.post("/api/native/start", json={"type": "memo"})
     s = wait_for(client, "error")
@@ -109,7 +120,8 @@ def test_parse_devices_and_level():
     assert native_rec.parse_devices(text) == [{"index": "0", "name": "Microsoft Teams Audio"},
                                               {"index": "1", "name": "MacBook Pro Microphone"}]
     assert native_rec.db_to_level(-90) == 0 and native_rec.db_to_level(0) == 1
-    assert native_rec.parse_db("lavfi.astats.Overall.RMS_level=-inf") == -120.0
+    assert native_rec.pcm_db(pcm(0)) == -120.0 and native_rec.pcm_db(b"") is None
+    assert abs(native_rec.pcm_db(pcm(16384)) - (-6.02)) < 0.05
 
 
 def test_device_by_name():
@@ -119,10 +131,43 @@ def test_device_by_name():
 def test_silence_warning(env):
     client, db, mp = env
     mp.setattr(native_rec, "SILENCE_S", 0)
-    proc = FakeProc(["lavfi.astats.Overall.RMS_level=-inf\n"] * 3)
+    proc = FakeProc([pcm(0)] * 3)
     mp.setattr(native_rec.subprocess, "Popen", lambda cmd, **kw: proc)
     client.post("/api/native/start", json={"type": "memo"})
     wait_for(client, "recording")
     time.sleep(0.2)
     assert "ไม่ได้ยินเสียง" in client.get("/api/native/status").json()["warning"]
     client.post("/api/native/stop")
+
+
+def test_bad_device_is_not_permission(env):
+    client, db, mp = env
+    proc = FakeProc([], stderr=b"Error opening input: Input/output? no such device", rc=1, block=False)
+    mp.setattr(native_rec.subprocess, "Popen", lambda cmd, **kw: proc)
+    client.post("/api/native/start", json={"type": "memo"})
+    s = wait_for(client, "error")
+    assert not s["permission"] and "Error opening input" in s["error"] and db.list() == []
+
+
+def test_finalize_missing_dir_keeps_job(env, tmp_path):
+    client, db, mp = env
+    proc = FakeProc([pcm(1000)])
+    mp.setattr(native_rec.subprocess, "Popen", lambda cmd, **kw: proc)
+    j = client.post("/api/native/start", json={"type": "lecture"}).json()
+    wait_for(client, "recording")
+    import shutil
+    shutil.rmtree(tmp_path / "audio")
+    r = client.post("/api/native/stop")
+    assert r.status_code == 409 and r.json()["detail"] == "ที่เก็บเสียงไม่พร้อม" and "storage" in r.json()
+    assert db.get(j["id"]).status == "interrupted"
+    assert client.get("/api/native/status").json()["state"] == "idle"
+
+
+def test_stall_warning_with_clock(env):
+    client, db, mp = env
+    now = [100.0]
+    rec = native_rec.NativeRecorder(db, None, lambda j: {}, clock=lambda: now[0])
+    rec.state, rec.t0, rec.last_pcm = "recording", 100.0, 100.0
+    assert rec.status()["warning"] is None
+    now[0] = 111.0
+    assert rec.status()["warning"] == native_rec.STALL_MSG

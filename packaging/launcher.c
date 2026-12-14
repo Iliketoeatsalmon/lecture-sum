@@ -30,12 +30,30 @@ int main(void) {
     }
     snprintf(script, sizeof script, "%s/Resources/run.sh", real);
 
-    signal(SIGTERM, forward);
-    signal(SIGINT, forward);
+    // Block termination signals until `child` is set, so none can be lost (or hit child == 0).
+    sigset_t block, old, none;
+    sigemptyset(&block);
+    sigaddset(&block, SIGTERM);
+    sigaddset(&block, SIGINT);
+    sigaddset(&block, SIGHUP);
+    sigemptyset(&none);
+    sigprocmask(SIG_BLOCK, &block, &old);
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_handler = forward;
+    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGHUP, &sa, NULL);
+
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    posix_spawnattr_setsigmask(&attr, &none);  // the child must not inherit the blocked mask
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK);
     char *argv[] = {"/bin/bash", script, NULL};
     pid_t pid;
-    if (posix_spawn(&pid, "/bin/bash", NULL, NULL, argv, environ) != 0) return 71;
+    if (posix_spawn(&pid, "/bin/bash", NULL, &attr, argv, environ) != 0) return 71;
     child = pid;
+    sigprocmask(SIG_SETMASK, &old, NULL);  // pending signals are delivered now
     int status = 0;
     while (waitpid(pid, &status, 0) < 0) {
         if (errno == EINTR) continue;

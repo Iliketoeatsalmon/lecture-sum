@@ -36,7 +36,10 @@ const handlers = {
 const browserRec = createRecorder(handlers);
 const nativeRec = createNativeRecorder(handlers);
 let nativeAvail = false;
-api.get('/api/status').then((s) => { nativeAvail = !!s.native_available; }).catch(() => {});
+api.get('/api/status').then((s) => {
+  nativeAvail = !!s.native_available;
+  if (useNative()) { recorder = nativeRec; nativeRec.attach(); } // re-join a recording already running on the server
+}).catch(() => {});
 const useNative = () => !!window.pywebview || nativeAvail;
 let recorder = browserRec; // the one used by the current/next recording
 
@@ -126,7 +129,8 @@ async function start(meta) {
   } catch (e) {
     R.phase = 'idle'; R.starting = false; tell('phase');
     const micFail = e && (['NotAllowedError', 'NotSupportedError', 'TypeError', 'NotFoundError'].includes(e.name) || e.code === 'nomr' || e.code === 'mictimeout');
-    if (e && e.permission) permissionSheet(e.detail);
+    if (e && e.cancelled) toast('ยกเลิกการอัดแล้ว');
+    else if (e && e.permission) permissionSheet(e.detail);
     else if (micFail && window.pywebview) toast('เริ่มอัดไม่สำเร็จ', 'err');
     else if (e && e.name === 'NotAllowedError') toast('ไม่ได้รับอนุญาตใช้ไมค์ — เปิดสิทธิ์ไมค์ในเบราว์เซอร์/ระบบ', 'err');
     else if (e && e.code === 'nomr') toast('เบราว์เซอร์นี้อัดเสียงไม่ได้', 'err');
@@ -153,7 +157,10 @@ export function mountRecordCard(el, { focused = false } = {}) {
       el.querySelector('#pin').onclick = pinNow;
       el.querySelector('#stp').onclick = el.querySelector('#stop').onclick = () => recorder.stop();
     } else if (R.phase === 'stopping') {
-      el.innerHTML = `<div class="rb busy"><span class="spin big"></span></div><div class="tm">${R.starting ? (R.hint ? 'รอสิทธิ์ไมโครโฟน… (กดอนุญาตในหน้าต่างของ macOS)' : 'กำลังเริ่ม…') : 'กำลังบันทึก…'}</div>`;
+      el.innerHTML = `<div class="rb busy"><span class="spin big"></span></div><div class="tm">${R.starting ? (R.hint ? 'รอสิทธิ์ไมโครโฟน… (กดอนุญาตในหน้าต่างของ macOS)' : 'กำลังเริ่ม…') : 'กำลังบันทึก…'}</div>`
+        + (R.starting && recorder === nativeRec ? '<div class="racts"><button class="btn" id="cancel">ยกเลิก</button></div>' : '');
+      const cb = el.querySelector('#cancel');
+      if (cb) cb.onclick = () => recorder.stop();;
     } else if (local === 'form') {
       const names = [...new Set([...((st.settings && st.settings.courses) || []).map((c) => c.name), ...(st.suggest || [])])];
       const d = defaults();

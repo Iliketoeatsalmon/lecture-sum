@@ -1,22 +1,23 @@
 // Native recorder: the server records with ffmpeg; this just drives it over HTTP and polls status.
 import { api } from './api.js';
 
-const POLL_MS = 250, HINT_MS = 2000;
+const POLL_MS = 250, HINT_MS = 2000, GIVE_UP_MS = 60000;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// Same interface as createRecorder() in recorder.js.
+// Same interface as createRecorder() in recorder.js, plus attach() to re-join a recording in progress.
 export function createNativeRecorder({ onLevel = () => {}, onTime = () => {}, onState = () => {} } = {}) {
-  let st = 'idle', timer = null, hinted = false, warning = null;
+  let st = 'idle', timer = null, warning = null, cancelled = false;
 
   const emit = (extra = {}) => onState(st, extra);
-  const status = () => api.get('/api/native/status');
   const halt = () => { clearInterval(timer); timer = null; };
+  // Never throws: null on a transient failure (caller just retries).
+  const status = async () => { try { return await api.get('/api/native/status'); } catch (e) { return null; } };
 
   function watch() {
     halt();
     timer = setInterval(async () => {
-      let s;
-      try { s = await status(); } catch (e) { return; }
-      if (st !== 'recording') return;
+      const s = await status();
+      if (!s || st !== 'recording') return;
       onTime(s.elapsed); onLevel(s.level);
       if ((s.warning || null) !== warning) { warning = s.warning || null; emit({ warn: !!warning, error: warning }); }
       if (s.state === 'error' || s.state === 'idle') {
@@ -26,26 +27,55 @@ export function createNativeRecorder({ onLevel = () => {}, onTime = () => {}, on
     }, POLL_MS);
   }
 
-  // Resolves once the first audio arrives (state "recording"); rejects {detail, permission} on failure.
+  // Wait for the first audio. Throws {detail, permission} / {cancelled} / timeout error.
+  async function waitFirst() {
+    const t0 = performance.now();
+    let hinted = false;
+    for (;;) {
+      await sleep(POLL_MS);
+      if (cancelled) throw { status: 0, detail: 'ยกเลิกแล้ว', cancelled: true };
+      const s = await status();
+      const waited = performance.now() - t0;
+      if (s) {
+        if (s.state === 'recording') return;
+        if (s.state === 'error' || s.state === 'idle') throw { status: 0, detail: s.error || 'เริ่มอัดไม่สำเร็จ', permission: !!s.permission };
+      }
+      if (!hinted && waited > HINT_MS) { hinted = true; onState('starting', { hint: true }); }
+      if (waited > GIVE_UP_MS) {
+        try { await api.post('/api/native/stop'); } catch (e) { /* server decides */ }
+        throw { status: 0, detail: 'ไมค์ไม่ตอบสนอง — ตรวจสิทธิ์ไมโครโฟนใน System Settings แล้วลองใหม่' };
+      }
+    }
+  }
+
   async function start(meta = {}) {
     if (st !== 'idle' && st !== 'ended' && st !== 'error') throw new Error('busy');
-    const job = await api.post('/api/native/start', meta);
-    hinted = false; warning = null;
-    const t0 = performance.now();
-    for (;;) {
-      await new Promise((r) => setTimeout(r, POLL_MS));
-      const s = await status();
-      if (s.state === 'recording') break;
-      if (s.state === 'error' || s.state === 'idle') throw { status: 0, detail: s.error || 'เริ่มอัดไม่สำเร็จ', permission: !!s.permission };
-      if (!hinted && performance.now() - t0 > HINT_MS) { hinted = true; onState('starting', { hint: true }); }
-    }
+    cancelled = false; warning = null;
+    st = 'starting';
+    let job;
+    try { job = await api.post('/api/native/start', meta); } catch (e) { st = 'idle'; throw e; }
+    try { await waitFirst(); } catch (e) { st = 'idle'; throw e; }
     st = 'recording';
     emit({ job });
     watch();
     return job;
   }
 
+  // Page (re)load: if the server is already recording, show it instead of idle.
+  async function attach() {
+    if (st !== 'idle' && st !== 'ended') return false;
+    const s = await status();
+    if (!s || (s.state !== 'recording' && s.state !== 'starting')) return false;
+    cancelled = false; warning = null; st = 'starting';
+    try { if (s.state === 'starting') await waitFirst(); } catch (e) { st = 'idle'; return false; }
+    st = 'recording';
+    emit({ job: null });
+    watch();
+    return true;
+  }
+
   async function stop() {
+    if (st === 'starting') { cancelled = true; try { await api.post('/api/native/stop'); } catch (e) { /* ignore */ } return null; }
     if (st !== 'recording') return null;
     halt(); st = 'stopping'; emit();
     let result = null, error = null;
@@ -61,5 +91,5 @@ export function createNativeRecorder({ onLevel = () => {}, onTime = () => {}, on
     try { await api.post('/api/native/pin', { label: label || '' }); return true; } catch (e) { return false; }
   }
 
-  return { start, stop, pin, get active() { return st === 'recording'; } };
+  return { start, stop, pin, attach, get active() { return st === 'recording'; } };
 }

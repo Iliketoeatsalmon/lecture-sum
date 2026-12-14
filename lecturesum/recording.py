@@ -128,7 +128,15 @@ def router(db: DB, worker: Worker, clock=time.monotonic) -> APIRouter:
         if active:
             stop_caffeinate()
         path = job.audio_path
-        size = os.path.getsize(path) if path and os.path.exists(path) else 0
+        exists = bool(path) and os.path.exists(path)
+        if not exists and not (path and os.path.isdir(os.path.dirname(path))):
+            # storage unplugged: never discard — keep the job so it can be resumed later
+            db.update(job.id, status="interrupted")
+            events.bump()
+            audio_dir = config.load()["audio_dir"]
+            return JSONResponse({"detail": "ที่เก็บเสียงไม่พร้อม",
+                                 "storage": storage.status(audio_dir).to_dict()}, status_code=409)
+        size = os.path.getsize(path) if exists else 0
         if size == 0:
             if path:
                 try:
