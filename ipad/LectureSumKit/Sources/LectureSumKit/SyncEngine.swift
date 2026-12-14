@@ -48,7 +48,7 @@ public actor SyncEngine {
     private let transport: Transport?
     private var inflight: Task<Int, Error>?
     private let apply: FeedApply
-    private let pdfDir: URL
+    let pdfDir: URL
     let hub = EventHub()
     /// Hook run after every successful pull (push of pending changes is added by a later task).
     private var afterPull: (@Sendable () async -> Void)?
@@ -87,6 +87,8 @@ public actor SyncEngine {
     public func setAfterPull(_ f: (@Sendable () async -> Void)?) { afterPull = f }
 
     public nonisolated func changes() -> AsyncStream<SyncEvent> { hub.stream() }
+
+    func setState(_ s: SyncState) { set(s) }
 
     private func set(_ s: SyncState) {
         guard s != state else { return }

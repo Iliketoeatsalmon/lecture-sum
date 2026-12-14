@@ -4,8 +4,8 @@ enum PushFail: Error { case retry(String), fail(String), stop(String) }
 
 extension SyncEngine {
     // MARK: Public outbox API
-    public func enqueue(_ item: OutboxItem) async {
-        _ = try? store.enqueueOutbox(item)
+    public func enqueue(_ item: OutboxItem) async throws {
+        try store.enqueueOutbox(item)
         hub.emit([.outboxChanged])
     }
 
@@ -37,14 +37,20 @@ extension SyncEngine {
             do {
                 events += try await process(row.item)
                 try? store.outboxMarkDone(seq: seq)
+                // Ink edited while the PUT was in flight coalesced into this (now done) row: queue it again.
+                if case let .putInk(d, p) = row.item, (try? store.ink(docId: d, page: p))?.dirty == true {
+                    _ = try? store.enqueueOutbox(row.item)
+                }
             } catch PushFail.retry(let m) {
                 try? store.outboxFailed(seq: seq, error: m, permanent: false)
             } catch PushFail.fail(let m) {
                 try? store.outboxFailed(seq: seq, error: m, permanent: true)
-            } catch PushFail.stop {
+            } catch PushFail.stop(let m) {
+                if m == "unauthorized" { setState(.unpaired) }
                 break   // offline / unauthorized: leave everything queued, no penalty
             } catch {
-                if error is URLError || error as? SyncError == .noHost || error as? SyncError == .unauthorized { break }
+                if error as? SyncError == .unauthorized { setState(.unpaired); break }
+                if error is URLError || error as? SyncError == .noHost { break }
                 try? store.outboxFailed(seq: seq, error: String(describing: error), permanent: false)
             }
             events.append(.outboxChanged)
@@ -53,7 +59,7 @@ extension SyncEngine {
     }
 
     private func isBlocked(_ item: OutboxItem) -> Bool {
-        guard let rows = try? store.outboxRows() else { return false }
+        guard let rows = try? store.outboxRows() else { return true }
         func pending(_ f: (OutboxItem) -> Bool) -> Bool { rows.contains { f($0.item) } }
         switch item {
         case let .uploadDocument(_, c, _, _), let .uploadRecording(_, c, _, _, _, _, _, _):
@@ -118,6 +124,7 @@ extension SyncEngine {
             if var c = try store.course(id: newId), c.pending { c.pending = false; try store.upsert(c) }
             return [.coursesChanged, .documentsChanged(courseId: newId), .jobsChanged(courseId: newId)]
         }
+        if st == 409 { throw PushFail.fail("HTTP 409 without usable course id: " + String(decoding: data.prefix(200), as: UTF8.self)) }
         throw failure(st, data)
     }
 
@@ -151,6 +158,11 @@ extension SyncEngine {
             try store.remapDocument(from: id, to: d.id)
             try store.outboxRemapDocument(from: id, to: d.id)
             try? FileManager.default.removeItem(at: containerDir.appendingPathComponent(file))
+            let fm = FileManager.default
+            let oldPDF = pdfDir.appendingPathComponent("\(id).pdf"), newPDF = pdfDir.appendingPathComponent("\(d.id).pdf")
+            if fm.fileExists(atPath: oldPDF.path) {
+                if fm.fileExists(atPath: newPDF.path) { try? fm.removeItem(at: oldPDF) } else { try? fm.moveItem(at: oldPDF, to: newPDF) }
+            }
         }
         try store.upsert(d)
         return [.documentsChanged(courseId: d.courseId)]

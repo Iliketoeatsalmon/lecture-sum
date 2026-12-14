@@ -45,8 +45,8 @@ final class PushIntegrationTests: XCTestCase {
     func seedDocument(_ e: SyncEngine, _ s: LocalStore) async throws {
         try tinyPDF().write(to: tmp.appendingPathComponent("d1.pdf"))
         try s.upsert(Course(id: C1, name: "Algebra", pending: true))
-        await e.enqueue(.createCourse(id: C1, name: "Algebra", color: nil))
-        await e.enqueue(.uploadDocument(id: D1, courseId: C1, title: "Notes", file: "d1.pdf"))
+        try await e.enqueue(.createCourse(id: C1, name: "Algebra", color: nil))
+        try await e.enqueue(.uploadDocument(id: D1, courseId: C1, title: "Notes", file: "d1.pdf"))
         await e.pushPending(); await e.pushPending()
         let n = await e.pendingCount(); XCTAssertEqual(n, 0)
     }
@@ -54,7 +54,7 @@ final class PushIntegrationTests: XCTestCase {
     func testCreateCoursePush() async throws {
         let (e, s, t) = try await makeEngine()
         try s.upsert(Course(id: C1, name: "Algebra", pending: true))
-        await e.enqueue(.createCourse(id: C1, name: "Algebra", color: nil))
+        try await e.enqueue(.createCourse(id: C1, name: "Algebra", color: nil))
         await e.pushPending()
         XCTAssertEqual(try s.course(id: C1)?.pending, false)
         let (st, _) = try await getJSON(t, "/courses/\(C1)")
@@ -70,8 +70,8 @@ final class PushIntegrationTests: XCTestCase {
         let serverId = (try JSONSerialization.jsonObject(with: d) as! [String: Any])["id"] as! String
         try tinyPDF().write(to: tmp.appendingPathComponent("d1.pdf"))
         try s.upsert(Course(id: C1, name: "X", pending: true))
-        await e.enqueue(.createCourse(id: C1, name: "X", color: nil))
-        await e.enqueue(.uploadDocument(id: D1, courseId: C1, title: "N", file: "d1.pdf"))
+        try await e.enqueue(.createCourse(id: C1, name: "X", color: nil))
+        try await e.enqueue(.uploadDocument(id: D1, courseId: C1, title: "N", file: "d1.pdf"))
         await e.pushPending()
         XCTAssertNil(try s.course(id: C1))
         let doc = try XCTUnwrap(s.document(id: D1))
@@ -93,7 +93,7 @@ final class PushIntegrationTests: XCTestCase {
         let pdf = tinyPDF()
         try pdf.write(to: tmp.appendingPathComponent("d1.pdf"))
         try s.upsert(Course(id: C1, name: "Algebra", pending: true))
-        await e.enqueue(.createCourse(id: C1, name: "Algebra", color: nil))
+        try await e.enqueue(.createCourse(id: C1, name: "Algebra", color: nil))
         await e.pushPending()
         let half = pdf.count / 2
         let (st, _, _) = try await t.request("PUT", "/uploads/\(D1)?offset=0", body: pdf.prefix(half),
@@ -101,7 +101,7 @@ final class PushIntegrationTests: XCTestCase {
         XCTAssertEqual(st, 200)
         let off = try await e.uploadOffset(uploadId: D1)
         XCTAssertEqual(off, half)
-        await e.enqueue(.uploadDocument(id: D1, courseId: C1, title: "Notes", file: "d1.pdf"))
+        try await e.enqueue(.uploadDocument(id: D1, courseId: C1, title: "Notes", file: "d1.pdf"))
         await e.pushPending()
         let (dst, o) = try await getJSON(t, "/documents/\(D1)")
         XCTAssertEqual(dst, 200); XCTAssertEqual(o["size"] as? Int, pdf.count)
@@ -119,8 +119,8 @@ final class PushIntegrationTests: XCTestCase {
         let (e, s, t) = try await makeEngine()
         let jid = "b2b2b2b2b2b2"
         try s.upsert(Course(id: C1, name: "Algebra", pending: true))
-        await e.enqueue(.createCourse(id: C1, name: "Algebra", color: nil))
-        await e.enqueue(.uploadRecording(jobId: jid, courseId: C1, title: "Lec", type: "lecture", lang: "en",
+        try await e.enqueue(.createCourse(id: C1, name: "Algebra", color: nil))
+        try await e.enqueue(.uploadRecording(jobId: jid, courseId: C1, title: "Lec", type: "lecture", lang: "en",
                                          recordedAt: "2026-12-14T10:00:00+07:00",
                                          pins: [Pin(t: 1.5, label: "a"), Pin(t: 3, label: "b")], file: "x.m4a"))
         await e.pushPending(); await e.pushPending()
@@ -135,14 +135,14 @@ final class PushIntegrationTests: XCTestCase {
         let (e, s, t) = try await makeEngine()
         try await seedDocument(e, s)
         try s.putInk(InkPage(docId: D1, page: 1, data: Data("first".utf8), updatedAt: "2026-06-01T10:00:00+00:00", dirty: true))
-        await e.enqueue(.putInk(docId: D1, page: 1))
+        try await e.enqueue(.putInk(docId: D1, page: 1))
         await e.pushPending()
         XCTAssertEqual(try s.ink(docId: D1, page: 1)?.dirty, false)
         let (st, d, _) = try await t.request("GET", "/documents/\(D1)/ink/1")
         XCTAssertEqual(st, 200); XCTAssertEqual(d, Data("first".utf8))
         // stale local edit
         try s.putInk(InkPage(docId: D1, page: 1, data: Data("stale".utf8), updatedAt: "2026-05-01T10:00:00+00:00", dirty: true))
-        await e.enqueue(.putInk(docId: D1, page: 1))
+        try await e.enqueue(.putInk(docId: D1, page: 1))
         await e.pushPending()
         let files = try FileManager.default.contentsOfDirectory(atPath: tmp.appendingPathComponent("conflicts").path)
         XCTAssertEqual(files.count, 1)
@@ -153,7 +153,7 @@ final class PushIntegrationTests: XCTestCase {
     func testRequestPack() async throws {
         let (e, s, t) = try await makeEngine()
         try await seedDocument(e, s)
-        await e.enqueue(.requestPack(docId: D1))
+        try await e.enqueue(.requestPack(docId: D1))
         await e.pushPending()
         let (_, o) = try await getJSON(t, "/documents/\(D1)")
         XCTAssertNotEqual(o["pack_status"] as? String, "none")

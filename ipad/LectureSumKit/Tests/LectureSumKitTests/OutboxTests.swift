@@ -65,9 +65,9 @@ final class OutboxTests: XCTestCase {
         try writeFile("d.pdf")
         let api = okAPI()
         let e = engine(api)
-        await e.enqueue(.uploadDocument(id: "dddddddddddd", courseId: "aaaaaaaaaaaa", title: "T", file: "d.pdf"))
-        await e.enqueue(.createCourse(id: "aaaaaaaaaaaa", name: "X", color: nil))
-        await e.enqueue(.requestPack(docId: "eeeeeeeeeeee"))
+        try await e.enqueue(.uploadDocument(id: "dddddddddddd", courseId: "aaaaaaaaaaaa", title: "T", file: "d.pdf"))
+        try await e.enqueue(.createCourse(id: "aaaaaaaaaaaa", name: "X", color: nil))
+        try await e.enqueue(.requestPack(docId: "eeeeeeeeeeee"))
         await e.pushPending()
         // doc waits for the course; the unrelated pack request still runs (404 -> failed, no block)
         XCTAssertEqual(api.calls.first, "POST /courses")
@@ -81,7 +81,7 @@ final class OutboxTests: XCTestCase {
     func testBackoffPerItem() async throws {
         let api = FakeAPI { _, _, _, _ in (500, Data("boom".utf8)) }
         let e = engine(api)
-        await e.enqueue(.createCourse(id: "aaaaaaaaaaaa", name: "X", color: nil))
+        try await e.enqueue(.createCourse(id: "aaaaaaaaaaaa", name: "X", color: nil))
         await e.pushPending()
         await e.pushPending()
         XCTAssertEqual(api.calls.count, 1, "second push is inside the backoff window")
@@ -93,11 +93,11 @@ final class OutboxTests: XCTestCase {
 
     func testInkCoalescing() async throws {
         let e = engine(okAPI())
-        await e.enqueue(.putInk(docId: "dddddddddddd", page: 1))
-        await e.enqueue(.putInk(docId: "dddddddddddd", page: 1))
-        await e.enqueue(.putInk(docId: "dddddddddddd", page: 1))
+        try await e.enqueue(.putInk(docId: "dddddddddddd", page: 1))
+        try await e.enqueue(.putInk(docId: "dddddddddddd", page: 1))
+        try await e.enqueue(.putInk(docId: "dddddddddddd", page: 1))
         var n = await e.pendingCount(); XCTAssertEqual(n, 1)
-        await e.enqueue(.putInk(docId: "dddddddddddd", page: 2))
+        try await e.enqueue(.putInk(docId: "dddddddddddd", page: 2))
         n = await e.pendingCount(); XCTAssertEqual(n, 2)
     }
 
@@ -111,8 +111,8 @@ final class OutboxTests: XCTestCase {
             return (404, Data())
         }
         let e = engine(api)
-        await e.enqueue(.createCourse(id: "aaaaaaaaaaaa", name: "X", color: nil))
-        await e.enqueue(.uploadDocument(id: "dddddddddddd", courseId: "aaaaaaaaaaaa", title: "T", file: "d.pdf"))
+        try await e.enqueue(.createCourse(id: "aaaaaaaaaaaa", name: "X", color: nil))
+        try await e.enqueue(.uploadDocument(id: "dddddddddddd", courseId: "aaaaaaaaaaaa", title: "T", file: "d.pdf"))
         await e.pushPending()
         XCTAssertNil(try store.course(id: "aaaaaaaaaaaa"))
         XCTAssertEqual(try store.course(id: "bbbbbbbbbbbb")?.pending, false)
@@ -135,9 +135,9 @@ final class OutboxTests: XCTestCase {
             return (200, docJSON("ffffffffffff", "aaaaaaaaaaaa"))
         }
         let e = engine(api)
-        await e.enqueue(.uploadDocument(id: "dddddddddddd", courseId: "aaaaaaaaaaaa", title: "T", file: "d.pdf"))
-        await e.enqueue(.putInk(docId: "dddddddddddd", page: 1))
-        await e.enqueue(.requestPack(docId: "dddddddddddd"))
+        try await e.enqueue(.uploadDocument(id: "dddddddddddd", courseId: "aaaaaaaaaaaa", title: "T", file: "d.pdf"))
+        try await e.enqueue(.putInk(docId: "dddddddddddd", page: 1))
+        try await e.enqueue(.requestPack(docId: "dddddddddddd"))
         await e.pushPending()
         XCTAssertNil(try store.document(id: "dddddddddddd"))
         XCTAssertEqual(try store.document(id: "ffffffffffff")?.pending, false)
@@ -167,7 +167,7 @@ final class OutboxTests: XCTestCase {
         let e2 = SyncEngine(store: store, apply: FeedApply(store: store, source: ThrowingTail(pages: []), pdfDir: tmp, orphanInkDir: tmp),
                             api: api, uploader: up, containerDir: tmp)
         _ = e
-        await e2.enqueue(.uploadDocument(id: "dddddddddddd", courseId: "aaaaaaaaaaaa", title: "T", file: "d.pdf"))
+        try await e2.enqueue(.uploadDocument(id: "dddddddddddd", courseId: "aaaaaaaaaaaa", title: "T", file: "d.pdf"))
         await e2.pushPending()
         XCTAssertEqual(up.offs, [4, 6])
         let pend = await e2.pendingCount(); XCTAssertEqual(pend, 0)
@@ -176,7 +176,7 @@ final class OutboxTests: XCTestCase {
     func testPermanentFailureSurfacesAndRetryDiscard() async throws {
         let api = FakeAPI { _, _, _, _ in (422, Data("{\"detail\":\"bad\"}".utf8)) }
         let e = engine(api)
-        await e.enqueue(.createCourse(id: "aaaaaaaaaaaa", name: "X", color: nil))
+        try await e.enqueue(.createCourse(id: "aaaaaaaaaaaa", name: "X", color: nil))
         await e.pushPending()
         let pend = await e.pendingCount(); XCTAssertEqual(pend, 0)
         let f = await e.failedItems()
@@ -199,7 +199,7 @@ final class OutboxTests: XCTestCase {
             return (200, j(["page": 1]))
         }
         let e = engine(api)
-        await e.enqueue(.putInk(docId: "dddddddddddd", page: 1))
+        try await e.enqueue(.putInk(docId: "dddddddddddd", page: 1))
         await e.pushPending()
         XCTAssertEqual(try store.ink(docId: "dddddddddddd", page: 1)?.dirty, false)
     }
@@ -208,7 +208,7 @@ final class OutboxTests: XCTestCase {
         try store.putInk(InkPage(docId: "dddddddddddd", page: 1, data: Data("mine".utf8), updatedAt: "2026-02-01T10:00:00+00:00", dirty: true))
         let api = FakeAPI { m, _, _, _ in m == "PUT" ? (409, j(["updated_at": "2026-02-02T00:00:00+00:00"])) : (200, Data("theirs".utf8)) }
         let e = engine(api)
-        await e.enqueue(.putInk(docId: "dddddddddddd", page: 1))
+        try await e.enqueue(.putInk(docId: "dddddddddddd", page: 1))
         await e.pushPending()
         let files = try FileManager.default.contentsOfDirectory(atPath: tmp.appendingPathComponent("conflicts").path)
         XCTAssertEqual(files.count, 1)
@@ -223,5 +223,38 @@ final class OutboxTests: XCTestCase {
         XCTAssertEqual(SyncEngine.withOffset("2026-02-01T10:00:00Z"), "2026-02-01T10:00:00Z")
         let n = SyncEngine.withOffset("2026-02-01T10:00:00.123456")
         XCTAssertTrue(n.range(of: #"[+-]\d\d:\d\d$|Z$"#, options: .regularExpression) != nil, n)
+    }
+
+    func testInkEditedMidPushIsRequeued() async throws {
+        try store.putInk(InkPage(docId: "dddddddddddd", page: 1, data: Data("v1".utf8), updatedAt: "2026-02-01T10:00:00+00:00", dirty: true))
+        let store = self.store!
+        let api = FakeAPI { m, _, _, _ in
+            if m == "PUT" {   // user edits and the app re-enqueues while the PUT is in flight
+                try? store.putInk(InkPage(docId: "dddddddddddd", page: 1, data: Data("v2".utf8), updatedAt: "2026-02-01T10:00:05+00:00", dirty: true))
+                _ = try? store.enqueueOutbox(.putInk(docId: "dddddddddddd", page: 1))
+            }
+            return (200, j(["page": 1]))
+        }
+        let e = engine(api)
+        try await e.enqueue(.putInk(docId: "dddddddddddd", page: 1))
+        await e.pushPending()
+        let n = await e.pendingCount(); XCTAssertEqual(n, 1)
+        XCTAssertEqual(try store.ink(docId: "dddddddddddd", page: 1)?.dirty, true)
+        await e.pushPending()
+        XCTAssertEqual(try store.ink(docId: "dddddddddddd", page: 1)?.dirty, false)
+    }
+
+    func testUnauthorizedSetsUnpaired() async throws {
+        let e = engine(FakeAPI { _, _, _, _ in (401, Data()) })
+        try await e.enqueue(.createCourse(id: "aaaaaaaaaaaa", name: "X", color: nil))
+        await e.pushPending()
+        let st = await e.state; XCTAssertEqual(st, .unpaired)
+    }
+
+    func testCourse409WithoutIdFails() async throws {
+        let e = engine(FakeAPI { _, _, _, _ in (409, j(["detail": "x"])) })
+        try await e.enqueue(.createCourse(id: "aaaaaaaaaaaa", name: "X", color: nil))
+        await e.pushPending()
+        let f = await e.failedItems(); XCTAssertEqual(f.count, 1)
     }
 }
