@@ -185,8 +185,8 @@ def make_router(db, catalog, worker, require) -> APIRouter:
 
         def run():
             with ExitStack() as st:
-                for k in sorted({"u" + upload_id, "j" + jid}):
-                    st.enter_context(uploads.lock_for(k))
+                for lk in sorted((uploads.upload_lock(upload_id), uploads.lock_for("j" + jid)), key=id):
+                    st.enter_context(lk)
                 existing = db.get(jid)
                 if existing:
                     uploads.discard(upload_id)

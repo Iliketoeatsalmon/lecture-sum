@@ -15,6 +15,10 @@ _locks: dict[str, threading.Lock] = {}
 _guard = threading.Lock()
 
 
+def upload_lock(upload_id: str) -> threading.Lock:
+    return lock_for("u" + upload_id)
+
+
 def lock_for(key: str) -> threading.Lock:
     with _guard:
         return _locks.setdefault(key, threading.Lock())
@@ -43,7 +47,7 @@ def offset(upload_id: str) -> int:
 def append(upload_id: str, at: int, data: bytes) -> int:
     """Append `data` at offset `at`; returns the new offset."""
     p = part_path(upload_id)
-    with lock_for(upload_id):
+    with upload_lock(upload_id):
         cur = offset(upload_id)
         if at != cur:
             raise OffsetMismatch(cur)

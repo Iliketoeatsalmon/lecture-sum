@@ -166,7 +166,12 @@ def test_ink_lww(env):
 
 def _race(fn, n=6):
     import threading
-    out, ts = [], [threading.Thread(target=lambda: out.append(fn())) for _ in range(n)]
+    bar = threading.Barrier(n)
+
+    def go():
+        bar.wait()
+        out.append(fn())
+    out, ts = [], [threading.Thread(target=go) for _ in range(n)]
     [t.start() for t in ts]
     [t.join() for t in ts]
     return out
@@ -209,3 +214,32 @@ def test_ink_missing_doc_404(env):
     for m in (c.get, c.delete):
         assert m(f"/sync/v1/documents/{ID}/ink/1").status_code == 404
     assert c.get(f"/sync/v1/documents/{ID}/ink").status_code == 404
+
+
+def test_put_waits_for_finish(env, monkeypatch):
+    import threading, time
+    from lecturesum import importers
+    c, db, cat = env
+    cat.create_course("M", course_id=ID)
+    u = f"/sync/v1/uploads/{ID2}"
+    c.put(u + "?offset=0", content=b"AAAA")
+    real, inside = importers.import_audio, threading.Event()
+
+    def slow(*a, **k):
+        inside.set()
+        time.sleep(0.5)
+        return real(*a, **k)
+    monkeypatch.setattr(importers, "import_audio", slow)
+    res = {}
+    t = threading.Thread(target=lambda: res.update(r=c.post(u + "/finish", json={
+        "kind": "job", "id": ID, "course_id": ID, "title": "t"})))
+    t.start()
+    assert inside.wait(5)
+    t0 = time.time()
+    r = c.put(u + "?offset=4", content=b"ZZ")
+    t.join()
+    assert time.time() - t0 > 0.2  # PUT waited for finish
+    assert res["r"].status_code == 201
+    import os
+    assert os.path.getsize(db.get(ID).audio_path) == 4
+    assert r.status_code == 409  # part is gone: offset 0 now (orphan swept later)
