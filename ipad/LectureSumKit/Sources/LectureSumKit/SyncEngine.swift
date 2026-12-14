@@ -44,23 +44,39 @@ struct TransportSource: FeedSource {
 
 public actor SyncEngine {
     public private(set) var state: SyncState = .connecting
-    private let store: LocalStore
+    let store: LocalStore
     private let transport: Transport?
     private var inflight: Task<Int, Error>?
     private let apply: FeedApply
     private let pdfDir: URL
-    private let hub = EventHub()
+    let hub = EventHub()
     /// Hook run after every successful pull (push of pending changes is added by a later task).
     private var afterPull: (@Sendable () async -> Void)?
 
-    public init(store: LocalStore, transport: Transport, pdfDir: URL, orphanInkDir: URL) {
+    // Push (outbox) state; see Push.swift.
+    var api: PushAPI?
+    var uploader: BackgroundUploader?
+    var containerDir: URL
+    var pushing = false
+
+    /// `containerDir`: base for relative outbox file paths and `conflicts/` (defaults to the parent of `pdfDir`).
+    public init(store: LocalStore, transport: Transport, pdfDir: URL, orphanInkDir: URL,
+                containerDir: URL? = nil, uploader: BackgroundUploader? = nil) {
         self.store = store; self.transport = transport; self.pdfDir = pdfDir
+        self.api = transport; self.uploader = uploader ?? ForegroundUploader(transport: transport)
+        self.containerDir = containerDir ?? pdfDir.deletingLastPathComponent()
         self.apply = FeedApply(store: store, source: TransportSource(transport: transport),
                                pdfDir: pdfDir, orphanInkDir: orphanInkDir)
     }
 
     init(store: LocalStore, apply: FeedApply) {
         self.store = store; self.transport = nil; self.apply = apply; self.pdfDir = apply.pdfDir
+        self.containerDir = apply.pdfDir.deletingLastPathComponent()
+    }
+
+    init(store: LocalStore, apply: FeedApply, api: PushAPI, uploader: BackgroundUploader, containerDir: URL) {
+        self.store = store; self.transport = nil; self.apply = apply; self.pdfDir = apply.pdfDir
+        self.api = api; self.uploader = uploader; self.containerDir = containerDir
     }
 
     private func tr() throws -> Transport {
@@ -101,6 +117,7 @@ public actor SyncEngine {
                 while !Task.isCancelled {
                     try await pullOnce(wait: 25)
                     backoff = 1
+                    await pushPending()
                     await afterPull?()
                 }
             } catch {

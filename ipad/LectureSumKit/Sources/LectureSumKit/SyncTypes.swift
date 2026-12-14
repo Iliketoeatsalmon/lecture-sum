@@ -10,6 +10,7 @@ public enum SyncEvent: Sendable, Equatable {
     case jobsChanged(courseId: String?)
     case inkChanged(docId: String, page: Int)
     case stateChanged
+    case outboxChanged
 }
 
 public struct Segment: Codable, Sendable, Equatable {

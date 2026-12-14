@@ -5,10 +5,10 @@ public enum StoreEntity: String, Sendable { case course = "courses", document = 
 /// SQLite-backed local cache. The connection is opened FULLMUTEX and every public call
 /// additionally runs under `lock` so multi-statement operations (transactions) are atomic.
 public final class LocalStore: @unchecked Sendable {
-    private let db: SQLiteDB
-    private let lock = NSLock()  // guards every use of `db`; never held across awaits
+    let db: SQLiteDB
+    let lock = NSLock()  // guards every use of `db`; never held across awaits
 
-    static let schemaVersion = 1
+    static let schemaVersion = 2
 
     public init(url: URL) throws {
         db = try SQLiteDB(path: url.path)
@@ -48,15 +48,23 @@ public final class LocalStore: @unchecked Sendable {
                 try db.exec("PRAGMA user_version = 1")
             }
         }
-        // Future migrations: if v < 2 { ... }
+        if v < 2 {
+            try tx {
+                try db.exec("""
+                CREATE TABLE IF NOT EXISTS outbox(seq INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, payload BLOB NOT NULL,
+                  state TEXT NOT NULL DEFAULT 'queued', attempts INTEGER NOT NULL DEFAULT 0, next_at REAL NOT NULL DEFAULT 0, last_error TEXT)
+                """)
+                try db.exec("PRAGMA user_version = 2")
+            }
+        }
     }
 
-    private func tx(_ body: () throws -> Void) throws {
+    func tx(_ body: () throws -> Void) throws {
         try db.exec("BEGIN IMMEDIATE")
         do { try body(); try db.exec("COMMIT") } catch { try? db.exec("ROLLBACK"); throw error }
     }
 
-    private func locked<T>(_ body: () throws -> T) rethrows -> T {
+    func locked<T>(_ body: () throws -> T) rethrows -> T {
         lock.lock(); defer { lock.unlock() }
         return try body()
     }

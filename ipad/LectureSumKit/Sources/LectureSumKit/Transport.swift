@@ -28,6 +28,27 @@ public actor Transport {
     /// Release the URLSession (and its delegate). Call when a Transport is no longer needed.
     public func close() { if ownsSession { session.finishTasksAndInvalidate() } }
 
+    func hostsInOrder() -> [String] { orderedHosts() }
+
+    func sendFile(host: String, path: String, file: URL, headers: [String: String]) async throws -> (Int, Data, [String: String]) {
+        var req = URLRequest(url: try url(host, path), timeoutInterval: 300)
+        req.httpMethod = "PUT"
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        if let t = tokens.load() { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
+        let pin = PinningDelegate(fp: endpoint.fp)
+        do {
+            let (data, resp) = try await session.upload(for: req, fromFile: file, delegate: pin)
+            guard let http = resp as? HTTPURLResponse else { throw SyncError.noHost }
+            var h: [String: String] = [:]
+            for (k, v) in http.allHeaderFields { h["\(k)"] = "\(v)" }
+            preferred = host; endpoint.host = host
+            return (http.statusCode, data, h)
+        } catch let e as URLError {
+            if pin.takePinFailure() { throw SyncError.fingerprintMismatch }
+            throw e
+        }
+    }
+
     public func setPreferredHost(_ h: String?) { preferred = h }
     public func currentEndpoint() -> Endpoint { endpoint }
 
