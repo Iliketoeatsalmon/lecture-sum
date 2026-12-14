@@ -92,9 +92,10 @@ const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* ign
 function defaults() {
   return { type: lsGet('ls.rectype', 'lecture'), title: defTitle(), course: lsGet('ls.reccourse', ''), lang: (window.LS.state.settings || {}).default_lang || 'auto' };
 }
-function readForm(f) {
+function readForm(f, pre) {
   const m = { type: f.type.value, title: f.title.value.trim() || defTitle(), lang: f.lang.value };
-  if (f.course.value.trim()) m.course = f.course.value.trim();
+  if (pre) m.course_id = pre.course_id;
+  else if (f.course.value.trim()) m.course = f.course.value.trim();
   return m;
 }
 
@@ -119,7 +120,8 @@ async function start(meta) {
   recorder = useNative() ? nativeRec : browserRec;
   R.phase = 'stopping'; R.starting = true; R.hint = false; tell('phase');
   try {
-    lsSet('ls.rectype', meta.type); lsSet('ls.reccourse', meta.course || '');
+    lsSet('ls.rectype', meta.type);
+    if (!meta.course_id) lsSet('ls.reccourse', meta.course || '');
     try { await recorder.start(meta); }
     catch (e) {
       if (e && e.status === 409 && e.storage && await askUseLocal(e.storage)) await recorder.start({ ...meta, use_local: 1 });
@@ -140,8 +142,11 @@ async function start(meta) {
 }
 
 // Mount the record card into `el`. Returns {destroy}.
-export function mountRecordCard(el, { focused = false } = {}) {
-  let local = 'idle'; // idle | form (only while R.phase is idle)
+// preset = {course_id, course_name}: the course is locked (with a "change" link) and sent as course_id.
+export function mountRecordCard(el, { focused = false, preset = null, openForm = false } = {}) {
+  let local = openForm ? 'form' : 'idle'; // idle | form (only while R.phase is idle)
+  let pre = preset ? { ...preset } : null;
+  let defTitleKeep = null;
   const st = window.LS.state;
   const wave = () => R.hist.map((v) => `<b style="height:${4 + Math.round(v * 24)}px"></b>`).join('');
 
@@ -162,17 +167,21 @@ export function mountRecordCard(el, { focused = false } = {}) {
       const cb = el.querySelector('#cancel');
       if (cb) cb.onclick = () => recorder.stop();;
     } else if (local === 'form') {
-      const names = [...new Set([...((st.settings && st.settings.courses) || []).map((c) => c.name), ...(st.suggest || [])])];
+      const names = [...new Set([...(st.courses || []).map((c) => c.name), ...(st.suggest || [])])];
       const d = defaults();
+      if (defTitleKeep) { d.title = defTitleKeep; defTitleKeep = null; }
       el.innerHTML = `<form class="rform"><h3>เริ่มอัดเสียง</h3>
         <label>ประเภท<select name="type">${Object.entries(typeInfo).map(([k, v]) => `<option value="${k}">${v.emoji} ${esc(v.label)}</option>`).join('')}</select></label>
-        <label>วิชา<input name="course" list="rc-courses" autocomplete="off" value="${esc(d.course)}"><datalist id="rc-courses">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist></label>
+        ${pre ? `<div class="lockc">วิชา: <b>${esc(pre.course_name)}</b> <button type="button" class="lk" data-unlock>เปลี่ยนวิชา</button></div>`
+    : `<label>วิชา<input name="course" list="rc-courses" autocomplete="off" value="${esc(d.course)}"><datalist id="rc-courses">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist></label>`}
         <label>ชื่อ<input name="title" value="${esc(d.title)}"></label>
         <label>ภาษา<select name="lang"><option value="auto">ตรวจเอง</option><option value="en">English</option><option value="th">ไทย</option></select></label>
         <div class="acts"><button type="button" class="btn" data-x>ยกเลิก</button><button class="btn cta">● เริ่มอัด</button></div></form>`;
       const f = el.querySelector('form');
       f.type.value = d.type; f.lang.value = d.lang; formEl = f;
-      f.onsubmit = (e) => { e.preventDefault(); start(readForm(f)); };
+      f.onsubmit = (e) => { e.preventDefault(); start(readForm(f, pre)); };
+      const ul = el.querySelector('[data-unlock]');
+      if (ul) ul.onclick = () => { const t = f.title.value; pre = null; defTitleKeep = t; paint(); };
       el.querySelector('[data-x]').onclick = () => { local = 'idle'; paint(); };
       f.querySelector('.cta').focus();
     } else {

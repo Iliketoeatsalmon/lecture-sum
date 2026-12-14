@@ -6,9 +6,11 @@ import { renderRecord } from './views/record.js';
 import { renderSettings } from './views/settings.js';
 import { renderWelcome } from './views/welcome.js';
 import { renderHistory } from './views/history.js';
+import { renderCourse } from './views/course.js';
+import { newCourseSheet } from './courses.js';
 import { toggleRecording, pinNow, isRecording, formOpen, mountRecPill } from './rec-ui.js';
 
-export const state = { status: null, settings: null, jobs: [], suggest: [] };
+export const state = { status: null, settings: null, jobs: [], suggest: [], courses: [] };
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const $ = (id) => document.getElementById(id);
@@ -35,7 +37,8 @@ function parseHash() {
 }
 const soon = (title) => (el) => { el.innerHTML = `<div class="soon"><b>${esc(title)}</b><br>เร็วๆ นี้</div>`; };
 export const views = {
-  job: renderJob, record: renderRecord, settings: renderSettings, welcome: renderWelcome, history: renderHistory,
+  job: renderJob, record: renderRecord, settings: renderSettings, welcome: renderWelcome, history: renderHistory, course: renderCourse,
+  doc: (el) => soon('สไลด์')(el), // placeholder until the doc view lands
 };
 export const safeColor = (c, fb = '#8b5cf6') => (/^#[0-9a-f]{3,8}$/i.test(c || '') ? c : fb);
 export function navigate(h) { location.hash = h; }
@@ -95,17 +98,19 @@ const NAV = [
 function renderSide() {
   const side = $('side');
   const cur = state.route ? state.route.name : 'home';
-  const courses = (state.settings && state.settings.courses) || [];
-  const cq = state.route && state.route.query.get('course');
+  const courses = state.courses || [];
+  const activeCourse = cur === 'course' ? state.route.arg : null;
   const s = state.status && state.status.storage;
   let h = `<div class="logo"><div class="mk">${icons.logo}</div><b>Lecture Sum</b></div>`;
   for (const [k, href, ic, label] of NAV) h += `<a class="nv ${cur === k && !cq ? 'on' : ''}" href="${href}">${ic}${label}</a>`;
   h += `<div class="nv dis">${icons.calendar}กำหนดส่ง<span class="n">เร็วๆ นี้</span></div>`;
   h += `<div class="nv dis">${icons.cards}ทวนสอบ (Flashcard)<span class="n">เร็วๆ นี้</span></div>`;
-  if (courses.length) {
-    h += '<div class="grp">วิชา</div>';
-    for (const c of courses) h += `<a class="nv ${cq === c.name ? 'on' : ''}" href="#/history?course=${encodeURIComponent(c.name)}"><span class="cd" style="background:${safeColor(c.color)}"></span>${esc(c.name)}</a>`;
+  h += '<div class="grp">วิชา</div>';
+  for (const c of courses) {
+    const cnt = [c.lecture_count ? c.lecture_count : '', c.document_count ? `📄${c.document_count}` : ''].filter(Boolean).join(' · ');
+    h += `<a class="nv ${activeCourse === c.id ? 'on' : ''}" href="#/course/${encodeURIComponent(c.id)}"><span class="cd" style="background:${safeColor(c.color)}"></span><span class="cn">${esc(c.name)}</span>${cnt ? `<span class="n">${esc(cnt)}</span>` : ''}</a>`;
   }
+  h += '<button class="nv addc" id="addc">＋ วิชาใหม่</button>';
   h += '<div class="sp"></div>';
   if (s) {
     const total = (s.used_bytes || 0) + (s.free_bytes || 0);
@@ -118,6 +123,8 @@ function renderSide() {
   const dark = effectiveDark();
   h += `<div class="tg"><div class="sw"><button data-t="light" class="${dark ? '' : 'on'}">☀︎</button><button data-t="dark" class="${dark ? 'on' : ''}">☾</button></div></div>`;
   side.innerHTML = h;
+  const ac = side.querySelector('#addc');
+  if (ac) ac.onclick = () => newCourseSheet();
   side.querySelectorAll('.sw button').forEach((b) => { b.onclick = () => setTheme(b.dataset.t); });
 }
 
@@ -133,8 +140,9 @@ export async function refreshStatus() {
   try { state.status = await api.get('/api/status'); } catch (e) { /* keep old */ }
 }
 export async function refreshAll() {
-  const [st, se, jobs] = await Promise.allSettled([
-    api.get('/api/status'), api.get('/api/settings'), api.get('/api/jobs?limit=50')]);
+  const [st, se, jobs, crs] = await Promise.allSettled([
+    api.get('/api/status'), api.get('/api/settings'), api.get('/api/jobs?limit=50'), api.get('/api/courses')]);
+  if (crs.status === 'fulfilled') state.courses = crs.value;
   if (st.status === 'fulfilled') state.status = st.value;
   if (se.status === 'fulfilled') state.settings = se.value;
   if (jobs.status === 'fulfilled') state.jobs = jobs.value;

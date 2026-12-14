@@ -1,0 +1,33 @@
+.coursepage{position:relative}
+.chead{display:flex;align-items:center;gap:12px}
+.cdot{all:unset;width:22px;height:22px;border-radius:7px;cursor:pointer;flex:none}
+.ctitle{flex:1;min-width:0}
+.ctitle input{width:100%;font-size:22px;font-weight:700;letter-spacing:-.02em;background:transparent!important;border:1px solid transparent!important;padding:2px 6px!important}
+.ctitle input:hover,.ctitle input:focus{border-color:var(--line)!important;background:var(--glass2)!important}
+.ctitle .m{font-size:12px;color:var(--ink3);padding-left:6px}
+.swpop{background:var(--glass2);border:1px solid var(--line);border-radius:12px;padding:6px 12px;align-self:flex-start}
+.swpop[hidden]{display:none}
+.cacts{display:flex;gap:8px;flex-wrap:wrap}
+.upst{background:var(--glass2);border:1px solid var(--line);border-radius:12px;padding:10px 14px;font-size:12.5px;color:var(--ink2)}
+.upst[hidden],#recslot[hidden]{display:none}
+.tabs{display:flex;gap:6px}
+.tabs button{all:unset;cursor:pointer;font-size:13px;padding:6px 16px;border-radius:999px;background:var(--glass2);border:1px solid var(--line);color:var(--ink2)}
+.tabs button.on{background:var(--accbg);color:var(--ink);border-color:var(--acc1);font-weight:600}
+.dcard{display:flex;align-items:center;gap:12px;padding:10px;border-radius:12px;cursor:pointer}
+.dcard:hover{background:var(--glass2)}
+.dcard .dic{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:var(--accbg);flex:none}
+.dcard .tx{min-width:0;flex:1}
+.dcard .t{font-size:13.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dcard .m{font-size:11.5px;color:var(--ink3)}
+.dcard .pill{margin-left:0}
+.dropv{position:absolute;inset:0;z-index:20;display:grid;place-items:center;border:2px dashed var(--acc1);border-radius:18px;background:var(--accbg);backdrop-filter:blur(6px);font-size:16px;font-weight:600;pointer-events:none}
+.dropv[hidden]{display:none}
+.lockc{font-size:13px;color:var(--ink2)}
+.lockc b{color:var(--ink)}
+.lk{all:unset;cursor:pointer;color:var(--acc1);font-size:12px;margin-left:6px}
+.lk:hover{text-decoration:underline}
+.nv.addc{color:var(--ink3);font-size:12.5px}
+.nv .cn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.cdb{all:unset;cursor:pointer}
+.crs .cn-in{flex:1;background:transparent!important;border-color:transparent!important}
+.crs .cn-in:hover,.crs .cn-in:focus{border-color:var(--line)!important}
