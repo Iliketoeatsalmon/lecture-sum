@@ -110,9 +110,9 @@ function renderSide() {
   if (s) {
     const total = (s.used_bytes || 0) + (s.free_bytes || 0);
     const pct = total ? Math.min(100, ((s.used_bytes || 0) / total) * 100) : 0;
-    h += `<div class="disk"><div class="r"><span class="ok ${s.available ? '' : 'off'}"></span>${esc(s.volume_name || 'ที่เก็บเสียง')}${s.available ? '' : ' · ไม่ได้เสียบ'}</div>
+    h += `<div class="disk"><div class="r"><span class="ok ${s.available ? '' : 'off'}"></span>${esc(s.volume_name || 'ที่เก็บเสียง')}${s.available ? '' : (s.pending ? ' · รออนุญาต' : ' · ไม่ได้เสียบ')}</div>
       <div class="bar"><i style="width:${pct}%"></i></div>
-      <small>เสียงทั้งหมด ${fmtBytes(s.used_bytes)} · ว่าง ${fmtBytes(s.free_bytes)}</small></div>`;
+      <small>${s.pending ? 'รออนุญาตให้ Lecture Sum เข้าถึงโฟลเดอร์ (ดูหน้าต่างของ macOS)' : `เสียงทั้งหมด ${fmtBytes(s.used_bytes)} · ว่าง ${fmtBytes(s.free_bytes)}`}</small></div>`;
   }
   h += `<a class="nv" style="margin-top:6px" href="#/settings">${icons.settings}ตั้งค่า</a>`;
   const dark = effectiveDark();

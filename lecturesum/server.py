@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import config, events, health, native_rec, recording, storage
+from . import config, events, fs_guard, health, native_rec, recording, storage
 from .api_jobs import make_router
 from .db import DB
 from .worker import Worker
@@ -88,7 +88,10 @@ def _system_router(db: DB, worker: Worker) -> APIRouter:
                 raise HTTPException(422, "ที่เก็บเสียงต้องเป็นพาธเต็ม (ขึ้นต้นด้วย /)")
         if patch.get("vault_path"):
             vp = patch["vault_path"]
-            if not isinstance(vp, str) or not Path(vp).expanduser().is_dir():
+            if not isinstance(vp, str):
+                raise HTTPException(422, "ไม่พบโฟลเดอร์ Vault")
+            ok, isdir, pending = fs_guard.timed_out(lambda: Path(vp).expanduser().is_dir())
+            if not pending and not isdir:  # pending = macOS permission prompt: accept the path
                 raise HTTPException(422, "ไม่พบโฟลเดอร์ Vault")
         will_move = bool(body.get("move_existing") and patch.get("audio_dir")
                          and patch["audio_dir"] != old["audio_dir"])
@@ -107,10 +110,9 @@ def _system_router(db: DB, worker: Worker) -> APIRouter:
         if not cfg.get("vault_path"):
             return []
         d = Path(cfg["vault_path"]).expanduser() / cfg["folders"]["lecture"]
-        try:
-            return sorted(p.name for p in d.iterdir() if p.is_dir() and not p.name.startswith("."))
-        except OSError:
-            return []
+        ok, names, pending = fs_guard.timed_out(
+            lambda: sorted(p.name for p in d.iterdir() if p.is_dir() and not p.name.startswith(".")))
+        return JSONResponse(names if ok else [], headers={"X-Vault-Pending": "1"} if pending else None)
 
     @r.get("/events")
     async def sse(request: Request):

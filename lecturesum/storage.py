@@ -8,6 +8,8 @@ import time
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from . import fs_guard
+
 _USED_TTL = 60.0
 _used_cache: dict[str, tuple[float, int]] = {}
 
@@ -23,6 +25,7 @@ class StorageStatus:
     volume_name: str | None
     free_bytes: int
     used_bytes: int
+    pending: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -70,13 +73,21 @@ def _used_bytes(p: Path) -> int:
     return total
 
 
-def status(audio_dir: str) -> StorageStatus:
+def status(audio_dir: str, timeout: float = 3.0) -> StorageStatus:
     p = Path(audio_dir).expanduser()
     name, _ = _volume(p)
-    avail = _available(p)
-    free = shutil.disk_usage(_nearest_existing(p)).free if avail else 0
-    return StorageStatus(path=audio_dir, available=avail, volume_name=name,
-                         free_bytes=free, used_bytes=_used_bytes(p))
+
+    def probe():
+        avail = _available(p)
+        free = shutil.disk_usage(_nearest_existing(p)).free if avail else 0
+        return avail, free, _used_bytes(p)
+
+    ok, res, pending = fs_guard.timed_out(probe, timeout)
+    if not ok:  # blocked on a macOS folder-permission prompt (pending) or failed
+        return StorageStatus(path=audio_dir, available=False, volume_name=name,
+                             free_bytes=0, used_bytes=0, pending=pending)
+    return StorageStatus(path=audio_dir, available=res[0], volume_name=name,
+                         free_bytes=res[1], used_bytes=res[2])
 
 
 def _require(p: Path) -> None:

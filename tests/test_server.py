@@ -178,3 +178,27 @@ def test_sse_stops_when_closing(client):
     with c.stream("GET", "/api/events") as r:
         assert r.status_code == 200
         assert list(r.iter_text()) == []
+
+
+def test_fs_guard_timeout_and_suggest_pending(tmp_path, monkeypatch):
+    import time
+    from lecturesum import fs_guard, config, storage
+    assert fs_guard.run(lambda: 5) == (True, 5)
+    t0 = time.monotonic()
+    assert fs_guard.run(lambda: time.sleep(2), timeout=0.1) == (False, None)
+    assert time.monotonic() - t0 < 1
+    monkeypatch.setenv("LECTURE_SUM_HOME", str(tmp_path / "h"))
+    config.save({"vault_path": str(tmp_path)})
+    real = fs_guard.timed_out
+    monkeypatch.setattr(fs_guard, "timed_out", lambda fn, timeout=3.0: real(lambda: time.sleep(1), 0.1))
+    from fastapi.testclient import TestClient
+    from lecturesum.db import DB
+    from lecturesum.server import create_app
+    from lecturesum.worker import Worker
+    db = DB(tmp_path / "t.db")
+    c = TestClient(create_app(db, Worker(db, backend=None)), base_url="http://127.0.0.1")
+    r = c.get("/api/courses/suggest")
+    assert r.json() == [] and r.headers["X-Vault-Pending"] == "1"
+    assert c.put("/api/settings", json={"vault_path": str(tmp_path / "nope")}).status_code == 200
+    st = storage.status(str(tmp_path))
+    assert st.pending and not st.available

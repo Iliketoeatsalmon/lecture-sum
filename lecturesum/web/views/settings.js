@@ -50,7 +50,7 @@ export function renderSettings(el) {
     if (!st || dead) return;
     const s = st.storage || {};
     const mv = st.move || {};
-    $('#st-audio').innerHTML = `${s.available ? '<span class="ok"></span>' : '<span class="ok off"></span>'} ${esc(s.volume_name || '')}${s.available ? ` · ว่าง ${fmtBytes(s.free_bytes)} · เสียงทั้งหมด ${fmtBytes(s.used_bytes)}` : ' · ไม่ได้เสียบ/เข้าถึงไม่ได้'}`
+    $('#st-audio').innerHTML = `${s.available ? '<span class="ok"></span>' : '<span class="ok off"></span>'} ${esc(s.volume_name || '')}${s.available ? ` · ว่าง ${fmtBytes(s.free_bytes)} · เสียงทั้งหมด ${fmtBytes(s.used_bytes)}` : (s.pending ? ' · รออนุญาตให้ Lecture Sum เข้าถึงโฟลเดอร์ (ดูหน้าต่างของ macOS)' : ' · ไม่ได้เสียบ/เข้าถึงไม่ได้')}`
       + (mv.running ? `<div class="prog"><i style="width:${mv.total ? Math.round((mv.done / mv.total) * 100) : 0}%"></i></div><small>กำลังย้ายไฟล์เสียง ${mv.done}/${mv.total}</small>` : '')
       + (mv.error ? `<div class="bad">ย้ายไม่สำเร็จ: ${esc(mv.error)}</div>` : '');
     $('#st-claude').innerHTML = claudeLine(st.claude);
@@ -105,6 +105,7 @@ export function renderSettings(el) {
     el.innerHTML = `<div class="topbar"><h2>ตั้งค่า</h2></div><div class="setgrid">
     <section class="card"><h3>📚 Obsidian vault</h3>
       <div class="frow"><input id="vault" placeholder="ยังไม่ได้ตั้ง (ข้ามได้)" value="${esc(cfg.vault_path || '')}"><button class="btn" data-pick="#vault">เลือก…</button></div>
+      <div class="hint" id="vhint" ${window.LS.state.vaultPending ? '' : 'hidden'}>รออนุญาตให้ Lecture Sum เข้าถึงโฟลเดอร์ (ดูหน้าต่างของ macOS)</div>
       <div class="acts"><button class="btn cta" id="s-vault">บันทึก</button></div></section>
     <section class="card"><h3>🗂 โฟลเดอร์ปลายทางใน vault</h3>
       <label>เลคเชอร์<input id="f-lecture" value="${esc(f.lecture)}"></label>
@@ -164,7 +165,7 @@ export function renderSettings(el) {
     };
     paintCourses();
     if (!(window.LS.state.suggest || []).length) {
-      api.get('/api/courses/suggest').then((s) => { window.LS.state.suggest = s; if (!dead) paintCourses(); }).catch(() => {});
+      api.get('/api/courses/suggest').then((s) => { window.LS.state.suggest = s; if (!dead) { paintCourses(); $('#vhint').hidden = !window.LS.state.vaultPending; } }).catch(() => {});
     }
     poll();
   }
