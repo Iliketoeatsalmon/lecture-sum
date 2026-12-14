@@ -156,10 +156,13 @@ window.LS = {
 };
 
 async function boot() {
-  await refreshAll();
-  if (state.status && !state.status.settings_onboarded && !location.hash.startsWith('#/welcome')) location.hash = '#/welcome';
   window.addEventListener('hashchange', route);
   route();
   api.events(onChange);
+  await refreshAll();
+  renderSide();
+  const ob = state.settings ? state.settings.onboarded : state.status && state.status.settings_onboarded;
+  if ((state.settings || state.status) && !ob && !location.hash.startsWith('#/welcome')) { location.hash = '#/welcome'; return; }
+  if (current && current.update) current.update(state); else renderMain();
 }
 boot();

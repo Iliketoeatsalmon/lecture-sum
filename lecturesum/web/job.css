@@ -13,9 +13,11 @@
 .tabs button.on{color:var(--ink);border-color:var(--acc1);font-weight:600}
 .tabs button[disabled]{opacity:.5;cursor:default}
 .tabs .n{font-size:10.5px;border:1px solid var(--line);border-radius:999px;padding:1px 7px;color:var(--ink3)}
-.dbody{flex:1;display:grid;grid-template-columns:1.25fr 1fr;min-height:0}
+.dbody{flex:1;display:grid;grid-template-columns:1.25fr 1fr;grid-template-rows:minmax(0,1fr);min-height:0;overflow:hidden}
 .dbody.one{grid-template-columns:1fr}
-.col{padding:18px 24px;overflow-y:auto;border-right:1px solid var(--hair);min-height:0;position:relative}
+.col{padding:18px 24px;overflow-y:auto;border-right:1px solid var(--hair);min-height:0;height:100%;position:relative}
+.col[hidden]{display:none}
+.pbar{flex:none;position:relative;z-index:1}
 .col:last-child{border-right:0}
 .col h3{font-size:14px;margin:4px 0 10px}
 .md{font-size:13.5px;line-height:1.7}

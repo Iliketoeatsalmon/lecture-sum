@@ -19,6 +19,7 @@ BUSY = ("transcribing", "summarizing", "recording")
 
 def job_to_dict(job: Job, db: DB, *, include_segments: bool = False) -> dict:
     d = asdict(job)
+    d["segment_count"] = len(job.segments or [])
     if not include_segments:
         d.pop("segments", None)
     d["audio_reachable"] = storage.is_reachable(job.audio_path)
@@ -87,8 +88,8 @@ def make_router(db: DB, worker: Worker) -> APIRouter:
         return [job_to_dict(j, db) for j in db.list(type=type, course=course, limit=limit)]
 
     @r.get("/jobs/{job_id}")
-    def get_job(job_id: str):
-        return job_to_dict(need(job_id), db, include_segments=True)
+    def get_job(job_id: str, include_segments: int = 1):
+        return job_to_dict(need(job_id), db, include_segments=bool(include_segments))
 
     @r.patch("/jobs/{job_id}")
     def patch_job(job_id: str, body: dict):

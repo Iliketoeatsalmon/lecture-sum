@@ -1,13 +1,18 @@
 import subprocess
+import threading
 import time
 from lecturesum import health
 
 def _reset():
+    health.wait_for_check()
     health._claude_cache = None
+    health._checking = False
 
 def test_claude_not_installed(monkeypatch):
     _reset(); monkeypatch.setattr(health.shutil, "which", lambda n: None)
-    r = health.claude_status(refresh=True)
+    assert health.claude_status(refresh=True)["state"] == "checking"
+    health.wait_for_check()
+    r = health.claude_status()
     assert r["installed"] is False and r["ok"] is False
 
 def test_claude_ok_and_cached(monkeypatch):
@@ -16,15 +21,29 @@ def test_claude_ok_and_cached(monkeypatch):
     def run(*a, **k):
         n.append(1); return subprocess.CompletedProcess(a, 0, stdout="ok\n", stderr="")
     monkeypatch.setattr(health.subprocess, "run", run)
-    assert health.claude_status(refresh=True)["ok"] is True
+    first = health.claude_status(refresh=True)
+    assert first["ok"] is None and first["state"] == "checking"
+    health.wait_for_check()
+    assert health.claude_status()["ok"] is True
     health.claude_status()
+    assert len(n) == 1
+
+def test_claude_single_flight(monkeypatch):
+    _reset(); monkeypatch.setattr(health.shutil, "which", lambda n: "/bin/claude")
+    gate = threading.Event(); n = []
+    def run(*a, **k):
+        n.append(1); gate.wait(2); return subprocess.CompletedProcess(a, 0, stdout="ok", stderr="")
+    monkeypatch.setattr(health.subprocess, "run", run)
+    health.claude_status(refresh=True); health.claude_status(refresh=True)
+    gate.set(); health.wait_for_check()
     assert len(n) == 1
 
 def test_claude_timeout_never_raises(monkeypatch):
     _reset(); monkeypatch.setattr(health.shutil, "which", lambda n: "/bin/claude")
     def run(*a, **k): raise subprocess.TimeoutExpired("claude", 90)
     monkeypatch.setattr(health.subprocess, "run", run)
-    r = health.claude_status(refresh=True)
+    health.claude_status(refresh=True); health.wait_for_check()
+    r = health.claude_status()
     assert r["installed"] is True and r["ok"] is False
 
 def test_model_download(monkeypatch):

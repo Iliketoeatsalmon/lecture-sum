@@ -35,11 +35,12 @@ export function createPlayer(el, { src, peaks = [], duration = 0, pins = [], onT
     const dpr = window.devicePixelRatio || 1;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
+    ctx.globalAlpha = 0.25; ctx.fillStyle = css('--ink2') || '#888'; ctx.fillRect(0, h / 2 - 0.5, w, 1);
     const n = peaks.length || 1, bw = 3, gap = 2, bars = Math.max(1, Math.floor(w / (bw + gap)));
     const frac = Math.min(1, audio.currentTime / dur());
     const g = ctx.createLinearGradient(0, 0, w, 0);
     g.addColorStop(0, css('--acc1') || '#8b5cf6'); g.addColorStop(1, css('--acc2') || '#3b82f6');
-    const muted = css('--ink3') || '#999';
+    const muted = css('--ink2') || '#888';
     for (let i = 0; i < bars; i++) {
       const a = Math.floor((i / bars) * n), b = Math.max(a + 1, Math.floor(((i + 1) / bars) * n));
       let p = 0;
@@ -47,7 +48,7 @@ export function createPlayer(el, { src, peaks = [], duration = 0, pins = [], onT
       const bh = Math.max(2, p * (h - 4));
       const x = i * (bw + gap);
       const played = (x + bw / 2) / w <= frac;
-      ctx.globalAlpha = played ? 1 : 0.45;
+      ctx.globalAlpha = played ? 1 : 0.65;
       ctx.fillStyle = played ? g : muted;
       ctx.beginPath();
       ctx.roundRect ? ctx.roundRect(x, (h - bh) / 2, bw, bh, 1.5) : ctx.rect(x, (h - bh) / 2, bw, bh);
@@ -107,7 +108,8 @@ export function createPlayer(el, { src, peaks = [], duration = 0, pins = [], onT
   audio.addEventListener('loadedmetadata', onTU);
   audio.addEventListener('error', () => { time.textContent = 'เล่นไฟล์เสียงไม่ได้'; });
   const onKey = (e) => {
-    if (typing() || e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target;
+    if (typing() || document.querySelector('.scrim') || (t && (/^(BUTTON|INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) || e.metaKey || e.ctrlKey || e.altKey) return;
     if (e.code === 'Space') { e.preventDefault(); toggle(); }
     else if (e.key === 'ArrowLeft') { e.preventDefault(); seek(audio.currentTime - 5); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); seek(audio.currentTime + 5); }

@@ -15,12 +15,15 @@ function confirmDialog({ title, body, okText, checkbox }) {
     sc.innerHTML = `<div class="sheet"><h3>${esc(title)}</h3><div style="font-size:13px;color:var(--ink2)">${esc(body)}</div>
       ${checkbox ? `<label class="chk"><input type="checkbox" id="cb"> ${esc(checkbox)}</label>` : ''}
       <div class="acts"><button class="btn" data-a="no">ยกเลิก</button><button class="btn cta" data-a="ok">${esc(okText)}</button></div></div>`;
-    const done = (v) => { sc.remove(); resolve(v); };
+    const done = (v) => { sc.remove(); document.removeEventListener('keydown', esc_); resolve(v); };
+    const esc_ = (e) => { if (e.key === 'Escape') done(null); };
+    document.addEventListener('keydown', esc_);
     sc.addEventListener('click', (e) => {
       const a = e.target.closest && e.target.closest('[data-a]');
       if (a) done(a.dataset.a === 'ok' ? { checked: !!(sc.querySelector('#cb') || {}).checked } : null);
       else if (e.target === sc) done(null);
     });
+    sc.dataset.jobDlg = '1';
     document.body.appendChild(sc);
   });
 }
@@ -30,7 +33,7 @@ export function renderJob(el, state) {
   const base = `/api/jobs/${encodeURIComponent(id)}`;
   let job = null, player = null, tab = 'summary', segs = [], rows = [], curIdx = -1;
   let lastScroll = 0, programmatic = 0, alive = true, tcol = null, backBtn = null;
-  let playerKey = '', stampedFor = '';
+  let playerKey = '';
   let root = null;
 
   const seekTo = (t) => {
@@ -38,11 +41,28 @@ export function renderJob(el, state) {
     else toast('ไม่มีไฟล์เสียงให้เล่นตอนนี้');
   };
 
+  let jsig = '';
   async function load() {
-    try { job = await api.get(base); }
-    catch (e) { if (alive) el.innerHTML = `<div class="soon"><b>${esc(e.status === 404 ? 'ไม่พบงานนี้' : e.detail)}</b></div>`; return; }
-    if (!alive) return;
-    if (!root) build(); else refresh();
+    try {
+      let j;
+      if (!job) j = await api.get(base);
+      else {
+        j = await api.get(`${base}?include_segments=0`);
+        if (j.segment_count !== (job.segments || []).length || j.status !== job.status && j.segment_count) j = await api.get(base);
+        else j.segments = job.segments;
+      }
+      if (!alive) return;
+      const first = !job;
+      job = j;
+      const sig = [j.status, j.progress, (j.summary_md || '').length, j.title, j.audio_reachable, (j.pins || []).length,
+        j.segment_count, j.error, j.note_path, j.duration].join('|');
+      if (!first && sig === jsig) return;
+      jsig = sig;
+      if (!root) build(); else refresh();
+    } catch (e) {
+      if (!alive) return;
+      if (!job) el.innerHTML = `<div class="soon"><b>${esc(e.status === 404 ? 'ไม่พบงานนี้' : e.detail)}</b></div>`;
+    }
   }
 
   // ---- skeleton (built once) ----
@@ -51,12 +71,12 @@ export function renderJob(el, state) {
     root = document.createElement('div');
     root.className = 'job';
     root.innerHTML = `<div class="dhead"><div class="hl"><div class="crumb"></div><h2 title="คลิกเพื่อแก้ชื่อ"></h2><div class="chips"></div></div><div class="hacts"></div></div>
-      <div class="tabs"></div><div class="dbody"></div><div class="pbar"></div>`;
+      <div class="tabs"></div><div class="dbody"><div class="col lcol"></div><div class="col tcol"></div></div><div class="pbar"></div>`;
     el.appendChild(root);
     root.querySelector('h2').onclick = editTitle;
     root.querySelector('.tabs').onclick = (e) => {
       const b = e.target.closest('button[data-tab]');
-      if (b && !b.disabled) { tab = b.dataset.tab; stampedFor = ''; renderBody(); renderTabs(); }
+      if (b && !b.disabled) { tab = b.dataset.tab; renderTabs(); renderBody(); }
     };
     refresh();
   }
@@ -140,7 +160,7 @@ export function renderJob(el, state) {
         try { await api.post(`${base}/retry`); load(); window.LS.refresh(); } catch (e) { toast(e.detail, 'err'); }
       };
     } else if (job.status === 'interrupted') {
-      box.innerHTML = '<div class="state"><b>อัดค้าง</b><div>การอัดเสียงถูกขัดจังหวะ — การกู้คืนและอัดต่อจะมาใน Task 10</div></div>';
+      box.innerHTML = '<div class="state"><b>อัดค้าง</b><div>การอัดเสียงถูกขัดจังหวะ — การประมวลผลส่วนที่อัดได้จะมาเร็วๆ นี้</div></div>';
     } else if (job.summary_md) {
       box.appendChild(renderSummary(job.summary_md, onSeekClick));
     } else {
@@ -169,35 +189,34 @@ export function renderJob(el, state) {
     return wrap;
   }
 
+  let lsig = '', nseg = -1;
   function renderBody() {
     const body = root.querySelector('.dbody');
-    const sig = `${tab}|${job.status}|${job.progress}|${(job.summary_md || '').length}|${(job.segments || []).length}|${job.error || ''}`;
-    if (sig === stampedFor) return;
-    // Keep the transcript DOM (and its scroll) if the segments didn't change.
-    const prevSegs = tcol && tcol._n === (job.segments || []).length ? tcol : null;
-    stampedFor = sig;
-    body.innerHTML = '';
+    const left = body.querySelector('.lcol');
+    tcol = body.querySelector('.tcol');
     body.classList.toggle('one', tab === 'transcript');
-    if (tab === 'summary') {
-      const left = document.createElement('div');
-      left.className = 'col'; left.appendChild(summaryNode()); body.appendChild(left);
-    }
-    if (prevSegs) tcol = prevSegs;
-    else {
-      tcol = document.createElement('div');
-      tcol.className = 'col'; tcol._n = (job.segments || []).length;
+    left.hidden = tab === 'transcript';
+    const sig = `${job.status}|${job.progress}|${(job.summary_md || '').length}|${job.error || ''}`;
+    if (sig !== lsig) { lsig = sig; left.innerHTML = ''; left.appendChild(summaryNode()); }
+    const n = (job.segments || []).length;
+    if (n !== nseg) {
+      nseg = n;
+      const top = tcol.scrollTop;
       tcol.innerHTML = '<h3>Transcript</h3>';
       tcol.appendChild(transcriptNode());
       backBtn = document.createElement('button');
       backBtn.className = 'back'; backBtn.textContent = '↧ กลับไปตำแหน่งที่เล่น';
       backBtn.onclick = () => { lastScroll = 0; backBtn.classList.remove('show'); scrollNow(true); };
       tcol.appendChild(backBtn);
-      const mark = () => { if (programmatic > 0) return; lastScroll = Date.now(); if (curIdx >= 0) backBtn.classList.add('show'); };
-      tcol.addEventListener('wheel', mark, { passive: true });
-      tcol.addEventListener('touchmove', mark, { passive: true });
-      tcol.addEventListener('keydown', mark);
+      tcol.scrollTop = top;
+      if (!tcol._wired) {
+        tcol._wired = true;
+        const mark = () => { if (programmatic > 0) return; lastScroll = Date.now(); if (curIdx >= 0 && backBtn) backBtn.classList.add('show'); };
+        tcol.addEventListener('wheel', mark, { passive: true });
+        tcol.addEventListener('touchmove', mark, { passive: true });
+        tcol.addEventListener('keydown', mark);
+      }
     }
-    body.appendChild(tcol);
     if (curIdx >= 0 && rows[curIdx]) rows[curIdx].classList.add('now');
   }
 
@@ -256,6 +275,6 @@ export function renderJob(el, state) {
   load();
   return {
     update() { if (root) load(); },
-    destroy() { alive = false; if (player) player.destroy(); player = null; },
+    destroy() { alive = false; document.querySelectorAll('[data-job-dlg]').forEach((n) => n.remove()); if (player) player.destroy(); player = null; },
   };
 }
