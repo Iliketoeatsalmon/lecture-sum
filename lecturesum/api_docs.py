@@ -13,7 +13,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import paths, pdfinfo
+from . import events, paths, pdfinfo
 from .catalog import Catalog, Document
 
 MAX_BYTES = 200 * 1024 * 1024
@@ -31,7 +31,7 @@ def _write(tmp, h, chunk) -> None:
     tmp.write(chunk)
 
 
-def make_router(catalog: Catalog) -> APIRouter:
+def make_router(catalog: Catalog, worker=None) -> APIRouter:
     r = APIRouter(prefix="/api")
 
     def dd(d: Document) -> dict:
@@ -111,6 +111,17 @@ def make_router(catalog: Catalog) -> APIRouter:
         catalog.delete_document(doc_id)
         _unlink(d.path)
         return {"ok": True}
+
+    @r.post("/documents/{doc_id}/pack")
+    def pack(doc_id: str):
+        d = need(doc_id)
+        if d.pack_status in ("queued", "working"):
+            raise HTTPException(409, "กำลังสรุปอยู่")
+        d = catalog.update_document(doc_id, pack_status="queued", pack_error=None)
+        events.bump()
+        if worker is not None:
+            worker.wake()
+        return dd(d)
 
     @r.get("/documents/{doc_id}/file")
     def file(doc_id: str):

@@ -7,14 +7,20 @@ import threading
 import time
 
 from . import config, core, events, health, storage
+from .catalog import Catalog
 from .db import DB, Job
+from .pack_worker import process_pack
 
 log = logging.getLogger(__name__)
 
 
 class Worker:
-    def __init__(self, db: DB, *, backend=None, summarize=None, write_notes=None, poll: float = 1.0):
+    def __init__(self, db: DB, *, backend=None, summarize=None, write_notes=None, poll: float = 1.0,
+                 catalog=None, run_pack=None, export_pack=None):
         self.db = db
+        self.catalog = catalog if catalog is not None else Catalog(db)
+        self._run_pack = run_pack
+        self._export_pack = export_pack
         self._backend = backend
         self._summarize = summarize
         self._write_notes = write_notes
@@ -26,6 +32,7 @@ class Worker:
     # --- lifecycle
     def start(self) -> None:
         self.db.recover()
+        self.catalog.recover_packs()
         events.bump()
         self._stop = False
         self._thread = threading.Thread(target=self._loop, daemon=True, name="lecturesum-worker")
@@ -47,6 +54,14 @@ class Worker:
                 job = None
             if job is not None:
                 self.process(job)
+                continue
+            try:
+                pack = self.catalog.next_pack()
+            except Exception:
+                log.exception("next_pack failed")
+                pack = None
+            if pack is not None:
+                process_pack(self, pack)
                 continue
             self._wake.wait(self.poll)
             self._wake.clear()

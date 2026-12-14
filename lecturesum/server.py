@@ -156,12 +156,13 @@ def create_app(db: DB, worker: Worker, *, web_dir: Path | None = None) -> FastAP
         return await call_next(request)
 
     catalog = Catalog(db)
+    worker.catalog = catalog
     catalog.migrate(config.load().get("courses") or [])
     catalog.sweep_orphans(paths.home() / "documents")
     app.include_router(make_router(db, worker, catalog))
     app.include_router(_system_router(db, worker))  # before courses router: /courses/suggest
     app.include_router(courses_router(db, catalog))
-    app.include_router(docs_router(catalog))
+    app.include_router(docs_router(catalog, worker))
     rec = recording.router(db, worker, catalog=catalog)
     app.include_router(rec)
     app.include_router(native_rec.router(db, worker, rec.finalize, catalog))
