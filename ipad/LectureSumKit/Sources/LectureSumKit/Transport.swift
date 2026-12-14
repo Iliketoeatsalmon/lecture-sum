@@ -1,0 +1,136 @@
+import Foundation
+
+public actor Transport {
+    private var endpoint: Endpoint
+    private let tokens: TokenStore
+    private let session: URLSession
+    private let delegate: PinningDelegate?
+    private var preferred: String?
+
+    public init(endpoint: Endpoint, tokens: TokenStore, session: URLSession? = nil) {
+        self.endpoint = endpoint
+        self.tokens = tokens
+        if let session {
+            self.session = session; self.delegate = nil
+        } else {
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.waitsForConnectivity = false
+            cfg.timeoutIntervalForRequest = 60
+            let d = PinningDelegate(fp: endpoint.fp)
+            self.delegate = d
+            self.session = URLSession(configuration: cfg, delegate: d, delegateQueue: nil)
+        }
+        self.preferred = endpoint.host
+    }
+
+    public func setPreferredHost(_ h: String?) { preferred = h }
+    public func currentEndpoint() -> Endpoint { endpoint }
+
+    private func url(_ host: String, _ path: String) throws -> URL {
+        let h = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+        guard let u = URL(string: "https://\(h):\(endpoint.port)/sync/v1\(path)") else { throw SyncError.badPayload }
+        return u
+    }
+
+    private func orderedHosts() -> [String] {
+        var hs = endpoint.hosts
+        if let p = preferred {
+            hs.removeAll { $0 == p }
+            hs.insert(p, at: 0)
+        }
+        return hs
+    }
+
+    private func send(host: String, method: String, path: String, body: Data?, headers: [String: String],
+                      timeout: TimeInterval, auth: Bool) async throws -> (Int, Data, [String: String]) {
+        var req = URLRequest(url: try url(host, path), timeoutInterval: timeout)
+        req.httpMethod = method
+        req.httpBody = body ?? (method == "POST" || method == "PUT" ? Data() : nil)
+        for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        if auth, let t = tokens.load() { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
+        _ = delegate?.takePinFailure()
+        do {
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse else { throw SyncError.noHost }
+            var h: [String: String] = [:]
+            for (k, v) in http.allHeaderFields { h["\(k)"] = "\(v)" }
+            return (http.statusCode, data, h)
+        } catch let e as URLError {
+            if delegate?.takePinFailure() == true { throw SyncError.fingerprintMismatch }
+            throw e
+        }
+    }
+
+    public func hello(host: String) async throws -> Hello {
+        let (st, data, _) = try await send(host: host, method: "GET", path: "/hello", body: nil, headers: [:], timeout: 3, auth: false)
+        guard st == 200 else { throw SyncError.http(st, String(decoding: data.prefix(200), as: UTF8.self)) }
+        let h = try JSONDecoder().decode(Hello.self, from: data)
+        guard fingerprintsMatch(h.fp, endpoint.fp) else { throw SyncError.fingerprintMismatch }
+        return h
+    }
+
+    public func selectHost() async throws -> String {
+        for h in orderedHosts() {
+            do {
+                _ = try await hello(host: h)
+                preferred = h
+                endpoint.host = h
+                return h
+            } catch SyncError.fingerprintMismatch { throw SyncError.fingerprintMismatch
+            } catch is URLError { continue
+            } catch is DecodingError { continue }
+        }
+        throw SyncError.noHost
+    }
+
+    public func request(_ method: String, _ path: String, body: Data? = nil, headers: [String: String] = [:],
+                        timeout: TimeInterval = 60) async throws -> (Int, Data, [String: String]) {
+        var last: Error = SyncError.noHost
+        for h in orderedHosts() {
+            do {
+                let r = try await send(host: h, method: method, path: path, body: body, headers: headers, timeout: timeout, auth: true)
+                preferred = h; endpoint.host = h
+                return r
+            } catch let e as URLError {
+                last = e
+                if e.code == .timedOut && timeout > 3 { throw e }
+                continue
+            }
+        }
+        if last is URLError { throw SyncError.noHost }
+        throw last
+    }
+
+    public func json(_ method: String, _ path: String, _ obj: sending Any? = nil) async throws -> sending Any {
+        var body: Data?
+        var headers: [String: String] = [:]
+        if let obj { body = try JSONSerialization.data(withJSONObject: obj); headers["Content-Type"] = "application/json" }
+        let (st, data, _) = try await request(method, path, body: body, headers: headers)
+        if st == 401 { throw SyncError.unauthorized }
+        guard (200..<300).contains(st) else { throw SyncError.http(st, String(decoding: data.prefix(200), as: UTF8.self)) }
+        return data.isEmpty ? NSNull() : try JSONSerialization.jsonObject(with: data)
+    }
+
+    public static func pair(payload: PairingPayload, deviceName: String, deviceId: String,
+                            tokens: TokenStore) async throws -> Endpoint {
+        for host in payload.hosts {
+            let ep = Endpoint(hosts: payload.hosts, host: host, port: payload.port, fp: payload.fp)
+            let t = Transport(endpoint: ep, tokens: tokens)
+            do {
+                _ = try await t.hello(host: host)
+                let body = try JSONSerialization.data(withJSONObject: ["code": payload.code, "device_name": deviceName, "device_id": deviceId])
+                let (st, data, _) = try await t.send(host: host, method: "POST", path: "/pair", body: body,
+                                                     headers: ["Content-Type": "application/json"], timeout: 10, auth: false)
+                guard st == 200 else {
+                    if st == 401 { throw SyncError.unauthorized }
+                    throw SyncError.http(st, String(decoding: data.prefix(200), as: UTF8.self))
+                }
+                guard let o = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let tok = o["token"] as? String else { throw SyncError.badPayload }
+                try tokens.save(tok)
+                return ep
+            } catch let e as URLError where e.code != .cancelled { continue }
+        }
+        throw SyncError.noHost
+    }
+}
