@@ -32,3 +32,8 @@
 .chk{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--hair);font-size:13px}
 .chk .ok,.chk .spin{margin-top:5px}.chk .d{font-size:12px;color:var(--ink3)}
 .warn[hidden]{display:none}
+.card .toggle{flex-direction:row;align-items:center;gap:8px;font-size:13px;color:var(--ink)}
+.card .mono{font-family:ui-monospace,Menlo,monospace}
+.card .qr{background:#fff;border-radius:12px;padding:6px;display:inline-block;margin-top:10px}
+.card .qr svg{display:block;width:220px;height:220px}
+.card .qrcode{font-size:13px;letter-spacing:.06em;margin-top:8px;word-break:break-all;user-select:all}

@@ -1,6 +1,7 @@
 import { api } from '../api.js';
 import { esc, toast, fmtBytes, setTheme, safeColor, RENAME_NOTE } from '../app.js';
 
+import { mountDevices } from './devices.js';
 import { COLORS, HEX, swatchesHtml, bindSwatches } from '../courses.js';
 export { COLORS };
 
@@ -38,7 +39,7 @@ const modelLine = (m) => {
 
 export function renderSettings(el) {
   el.innerHTML = '<div class="loading">กำลังโหลด…</div>';
-  let timer = null, dead = false, cfg = null, st = null, courses = [], archived = [], pickColor = COLORS[0];
+  let timer = null, devices = null, dead = false, cfg = null, st = null, courses = [], archived = [], pickColor = COLORS[0];
   const $ = (s) => el.querySelector(s);
 
   async function save(patch, msg = 'บันทึกแล้ว') {
@@ -156,6 +157,7 @@ export function renderSettings(el) {
       <div class="acts"><button class="btn" id="recheck">ตรวจอีกครั้ง</button></div></section>
     <section class="card"><h3>🎙 โมเดลถอดเสียง</h3><div class="stat" id="st-model"></div>
       <div class="acts"><button class="btn cta" id="dl" hidden>ดาวน์โหลด</button></div></section>
+    <section class="card" id="sync-card"></section>
     <section class="card"><h3>ℹ️ เวอร์ชัน</h3><div class="stat" id="st-ver">–</div></section></div>`;
     $('#lang').value = cfg.default_lang || 'auto';
     el.querySelectorAll('[data-pick]').forEach((b) => { b.onclick = () => pickInto($(b.dataset.pick)); });
@@ -187,6 +189,7 @@ export function renderSettings(el) {
     $('#dl').onclick = async () => {
       try { await api.post('/api/model/download'); clearTimeout(timer); poll(); } catch (e) { toast(e.detail, 'err'); }
     };
+    devices = mountDevices($('#sync-card'));
     loadCourses();
     if (!(window.LS.state.suggest || []).length) {
       api.get('/api/courses/suggest').then((s) => { window.LS.state.suggest = s; if (!dead) { paintCourses(); $('#vhint').hidden = !window.LS.state.vaultPending; } }).catch(() => {});
@@ -196,5 +199,5 @@ export function renderSettings(el) {
 
   api.get('/api/settings').then((c) => { if (!dead) { cfg = c; build(); } }).catch((e) => { el.innerHTML = `<div class="soon">${esc(e.detail)}</div>`; });
   // update() is a no-op on purpose: SSE must never wipe a half-edited form.
-  return { update() {}, destroy() { dead = true; clearTimeout(timer); } };
+  return { update() {}, destroy() { dead = true; clearTimeout(timer); if (devices) devices.destroy(); } };
 }

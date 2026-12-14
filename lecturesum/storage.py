@@ -132,8 +132,8 @@ def allocate(audio_dir: str, job_id: str, ext: str) -> Path:
     return val / f"{job_id}.{ext}"
 
 
-def import_file(src: Path, audio_dir: str, job_id: str) -> Path:
-    ext = Path(src).suffix.lstrip(".") or "bin"
+def import_file(src: Path, audio_dir: str, job_id: str, ext: str | None = None) -> Path:
+    ext = ext or Path(src).suffix.lstrip(".") or "bin"
     dst = allocate(audio_dir, job_id, ext)
     try:
         shutil.copy2(src, dst)

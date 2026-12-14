@@ -103,10 +103,11 @@ class Api:
         webbrowser.open(f"http://127.0.0.1:{self.port}{path}")
 
 
-def _cleanup(worker, server, lock) -> None:
+def _cleanup(worker, server, lock, sync=None) -> None:
     for step in (events.closing.set,
                  native_rec.shutdown,
                  recording.shutdown,
+                 lambda: sync and sync.stop(),
                  lambda: worker and worker.stop(),
                  lambda: server and setattr(server, "should_exit", True),
                  lambda: _port_file().unlink(missing_ok=True),
@@ -121,7 +122,7 @@ def run() -> int:
     lock = acquire_lock()
     if lock is None:
         return _focus_existing()
-    worker = server = None
+    worker = server = sync = None
     try:
         try:
             _setup_logging()
@@ -151,6 +152,17 @@ def run() -> int:
                 return 1
             time.sleep(0.2)
 
+        sync = app.state.sync
+
+        def _start_sync():  # off the UI path: bind wait + host discovery + zeroconf can take seconds
+            try:
+                from . import config
+                if config.load().get("sync_enabled"):
+                    sync.start()
+            except Exception:
+                log.exception("sync start failed")
+        threading.Thread(target=_start_sync, daemon=True, name="sync-start").start()
+
         api = Api(port)
         kwargs = dict(width=1280, height=820, min_size=(900, 620), background_color="#0d0b16",
                       js_api=api, text_select=True)
@@ -175,4 +187,4 @@ def run() -> int:
         webview.start(debug=os.environ.get("LECTURE_SUM_DEBUG") == "1", private_mode=False)
         return 0
     finally:
-        _cleanup(worker, server, lock)
+        _cleanup(worker, server, lock, sync)

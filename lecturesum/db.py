@@ -31,11 +31,12 @@ class Job:
     note_path: str | None; transcript_note_path: str | None; mime: str | None
     segment_count: int = 0
     course_id: str | None = None
+    updated_at: str | None = None
 
 
 _JOB_FIELDS = {f.name for f in fields(Job)} - {"segment_count"}
 _LIST_COLS = ("id, title, type, course, lang, status, progress, error, audio_path, duration, created_at,"
-              " language, NULL AS segments, summary_md, note_path, transcript_note_path, mime, course_id,"
+              " language, NULL AS segments, summary_md, note_path, transcript_note_path, mime, course_id, updated_at,"
               " COALESCE(json_array_length(segments), 0) AS segment_count")
 
 
@@ -48,6 +49,9 @@ class DB:
         self._conn.executescript(SCHEMA)
         if "course_id" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(jobs)")}:
             self._conn.execute("ALTER TABLE jobs ADD COLUMN course_id TEXT")
+        if "updated_at" not in {r["name"] for r in self._conn.execute("PRAGMA table_info(jobs)")}:
+            self._conn.execute("ALTER TABLE jobs ADD COLUMN updated_at TEXT")
+            self._conn.execute("UPDATE jobs SET updated_at = created_at")
         self._conn.commit()
 
     @property
@@ -71,16 +75,16 @@ class DB:
         return self._to_job(row) if row else None
 
     def create_job(self, *, title, type, course, lang, audio_path, status="queued", duration=0.0, mime=None,
-                   course_id=None) -> Job:
+                   course_id=None, job_id=None, created_at=None) -> Job:
         if status not in STATUSES:
             raise ValueError(f"bad status: {status}")
-        job_id = uuid.uuid4().hex[:12]
-        created = datetime.now().isoformat(timespec="microseconds")
+        job_id = job_id or uuid.uuid4().hex[:12]
+        created = created_at or datetime.now().isoformat(timespec="microseconds")
         with self._lock:
             self._conn.execute(
-                "INSERT INTO jobs (id, title, type, course, lang, status, audio_path, duration, mime, created_at, course_id)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (job_id, title, type, course, lang, status, audio_path, duration, mime, created, course_id),
+                "INSERT INTO jobs (id, title, type, course, lang, status, audio_path, duration, mime, created_at, course_id, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (job_id, title, type, course, lang, status, audio_path, duration, mime, created, course_id, created),
             )
             self._conn.commit()
             return self._get(job_id)
@@ -88,6 +92,16 @@ class DB:
     def get(self, job_id) -> Job | None:
         with self._lock:
             return self._get(job_id)
+
+    def list_by_ids(self, ids) -> list[Job]:
+        """Jobs without parsing segments (segment_count only), for feed pages."""
+        ids = list(ids)
+        if not ids:
+            return []
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT {_LIST_COLS} FROM jobs WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()
+        return [self._to_job(r) for r in rows]
 
     def list(self, *, type=None, course=None, course_id=None, limit=50) -> list[Job]:
         where, args = [], []
@@ -124,6 +138,7 @@ class DB:
             raise ValueError(f"bad status: {fields_['status']}")
         if fields_.get("segments") is not None:
             fields_["segments"] = json.dumps(fields_["segments"], ensure_ascii=False)
+        fields_["updated_at"] = datetime.now().isoformat(timespec="microseconds")
         with self._lock:
             if fields_:
                 assignments = ", ".join(f"{k} = ?" for k in fields_)
@@ -148,12 +163,16 @@ class DB:
             ).fetchone()
             return self._to_job(row) if row else None
 
+    @staticmethod
+    def _now() -> str:
+        return datetime.now().isoformat(timespec="microseconds")
+
     def recover(self) -> None:
         with self._lock:
             self._conn.execute(
-                "UPDATE jobs SET status = 'queued', progress = 0 WHERE status IN ('transcribing', 'summarizing')"
-            )
-            self._conn.execute("UPDATE jobs SET status = 'interrupted' WHERE status = 'recording'")
+                "UPDATE jobs SET status = 'queued', progress = 0, updated_at = ? WHERE status IN ('transcribing', 'summarizing')",
+                (self._now(),))
+            self._conn.execute("UPDATE jobs SET status = 'interrupted', updated_at = ? WHERE status = 'recording'", (self._now(),))
             self._conn.commit()
 
     def add_pin(self, job_id, t_seconds: float, label: str = "") -> None:

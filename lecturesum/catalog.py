@@ -83,11 +83,11 @@ class Catalog:
         return self._conn.execute(
             "SELECT * FROM courses WHERE LOWER(name) = LOWER(?)", (norm_name(name),)).fetchone()
 
-    def _insert_course(self, name: str, color: str | None) -> str:
+    def _insert_course(self, name: str, color: str | None, course_id: str | None = None) -> str:
         name = norm_name(name)
         if self._dup(name):
             raise ValueError("duplicate")
-        cid, now = uuid.uuid4().hex[:12], _now()
+        cid, now = course_id or uuid.uuid4().hex[:12], _now()
         try:
             self._conn.execute(
                 "INSERT INTO courses (id, name, color, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
@@ -125,7 +125,7 @@ class Catalog:
                 "SELECT id, course FROM jobs WHERE course_id IS NULL AND course IS NOT NULL").fetchall():
             if str(cname).strip():
                 row = self._by_name(cname)
-                self._conn.execute("UPDATE jobs SET course_id = ?, course = ? WHERE id = ?",
+                self._conn.execute("UPDATE jobs SET course_id = ?, course = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%f','now','localtime') WHERE id = ?",
                                    (row["id"], row["name"], jid))
 
     def courses(self, include_archived=False) -> list[Course]:
@@ -155,9 +155,9 @@ class Catalog:
             self._conn.commit()
             return self._get_course(cid)
 
-    def create_course(self, name, color=None) -> Course:
+    def create_course(self, name, color=None, course_id=None) -> Course:
         with self._lock:
-            cid = self._insert_course(name, color)
+            cid = self._insert_course(name, color, course_id)
             self._conn.commit()
             return self._get_course(cid)
 
@@ -174,7 +174,7 @@ class Catalog:
                 if name is not None:
                     self._conn.execute("UPDATE courses SET name = ? WHERE id = ?", (name, course_id))
                     self._conn.execute(
-                        "UPDATE jobs SET course = ?, course_id = ? WHERE course_id = ?"
+                        "UPDATE jobs SET course = ?, course_id = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%f','now','localtime') WHERE course_id = ?"
                         " OR (course_id IS NULL AND course = ?)", (name, course_id, course_id, old))
                 if color is not None:
                     self._conn.execute("UPDATE courses SET color = ? WHERE id = ?", (color, course_id))
