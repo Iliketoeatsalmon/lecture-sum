@@ -36,7 +36,7 @@ def run(*, pdf_path, pages, title, course, model, timeout=1200) -> str:
     if pages > MAX_PAGES:
         raise PackInputError("ไฟล์ยาวเกินไป — แยกเป็นบทก่อน")
     prompt = build_prompt(pdf_path=pdf_path, pages=pages, title=title, course=course)
-    argv = ["claude", "-p", "--model", model, "--allowedTools", "Read",
+    argv = ["claude", "-p", "--model", model, "--tools", "Read", "--allowedTools", "Read",
             "--add-dir", str(Path(pdf_path).parent), "--no-session-persistence", prompt]
     try:
         r = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)

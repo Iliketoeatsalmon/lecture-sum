@@ -244,3 +244,14 @@ def test_slow_used_scan_not_pending(tmp_path, monkeypatch):
     monkeypatch.setattr(storage, "_used_bytes", lambda p: time.sleep(0.5) or 7)
     st = storage.status(str(tmp_path), timeout=0.1)
     assert st.available and not st.pending and st.used_bytes == 0
+
+def test_patch_job_course_syncs_course_id(client):
+    c, db = client
+    j = c.post("/api/jobs", files={"file": ("lec.wav", wav_bytes(), "audio/wav")}).json()
+    r = c.patch(f"/api/jobs/{j['id']}", json={"course": "NewC"}).json()
+    cid = c.get("/api/courses").json()[0]["id"]
+    assert r["course"] == "NewC" and db.get(j["id"]).course_id == cid
+    c.patch(f"/api/jobs/{j['id']}", json={"course": ""})
+    assert db.get(j["id"]).course_id is None
+    c.patch(f"/api/jobs/{j['id']}", json={"course_id": cid})
+    assert db.get(j["id"]).course == "NewC"

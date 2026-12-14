@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS documents (
     pack_model TEXT, pack_updated_at TEXT, note_path TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_documents_course ON documents(course_id);
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 """
 
 
@@ -100,20 +101,32 @@ class Catalog:
         return _course(row) if row else None
 
     def migrate(self, settings_courses: list[dict]) -> None:
+        """One-time seed of courses from settings/legacy jobs; later launches are no-ops."""
         with self._lock:
-            names = [(c["name"], c.get("color")) for c in settings_courses if str(c.get("name") or "").strip()]
-            names += [(r[0], None) for r in self._conn.execute(
-                "SELECT DISTINCT course FROM jobs WHERE course IS NOT NULL AND TRIM(course) != '' ORDER BY course")]
-            for name, color in names:
-                if not self._by_name(name):
-                    self._insert_course(name, color)
-            for jid, cname in self._conn.execute(
-                    "SELECT id, course FROM jobs WHERE course_id IS NULL AND course IS NOT NULL").fetchall():
-                if str(cname).strip():
-                    row = self._by_name(cname)
-                    self._conn.execute("UPDATE jobs SET course_id = ?, course = ? WHERE id = ?",
-                                       (row["id"], row["name"], jid))
-            self._conn.commit()
+            if self._conn.execute("SELECT 1 FROM meta WHERE key = 'courses_migrated'").fetchone():
+                return
+            try:
+                if not self._conn.execute("SELECT 1 FROM courses LIMIT 1").fetchone():
+                    self._seed(settings_courses)
+                self._conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('courses_migrated', '1')")
+                self._conn.commit()
+            except BaseException:
+                self._conn.rollback()
+                raise
+
+    def _seed(self, settings_courses: list[dict]) -> None:
+        names = [(c["name"], c.get("color")) for c in settings_courses if str(c.get("name") or "").strip()]
+        names += [(r[0], None) for r in self._conn.execute(
+            "SELECT DISTINCT course FROM jobs WHERE course IS NOT NULL AND TRIM(course) != '' ORDER BY course")]
+        for name, color in names:
+            if not self._by_name(name):
+                self._insert_course(name, color)
+        for jid, cname in self._conn.execute(
+                "SELECT id, course FROM jobs WHERE course_id IS NULL AND course IS NOT NULL").fetchall():
+            if str(cname).strip():
+                row = self._by_name(cname)
+                self._conn.execute("UPDATE jobs SET course_id = ?, course = ? WHERE id = ?",
+                                   (row["id"], row["name"], jid))
 
     def courses(self, include_archived=False) -> list[Course]:
         sql = "SELECT * FROM courses" + ("" if include_archived else " WHERE archived = 0") + " ORDER BY name"
@@ -133,6 +146,10 @@ class Catalog:
         with self._lock:
             row = self._by_name(name)
             if row:
+                if row["archived"]:
+                    self._conn.execute("UPDATE courses SET archived = 0, updated_at = ? WHERE id = ?", (_now(), row["id"]))
+                    self._conn.commit()
+                    return self._get_course(row["id"])
                 return _course(row)
             cid = self._insert_course(name, None)
             self._conn.commit()
@@ -261,6 +278,7 @@ class Catalog:
             self._conn.execute("DELETE FROM documents WHERE path IS NULL OR path = ''")
             self._conn.commit()
             known = {r["id"] for r in self._conn.execute("SELECT id FROM documents")}
+            has_docs = self._conn.execute("SELECT 1 FROM documents LIMIT 1").fetchone() is not None
         try:
             root = Path(docs_dir)
             if not root.is_dir():
@@ -270,6 +288,8 @@ class Catalog:
                     p.unlink()
                 except OSError:
                     pass
+            if not has_docs:  # DB may have been reset: never delete PDFs we can't account for
+                return
             for p in list(root.glob("*/*.pdf")):
                 try:
                     if p.stem not in known and time.time() - p.stat().st_mtime > 600:

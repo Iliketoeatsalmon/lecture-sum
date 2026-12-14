@@ -139,3 +139,9 @@ def test_pack_endpoint_409_while_working(ctx):
     ctx[2].conn.commit()
     assert c.post(f"/api/documents/{did}/pack").status_code == 409
     assert c.post("/api/documents/nope/pack").status_code == 404
+
+
+def test_import_title_normalised(ctx):
+    c, cid, _ = ctx
+    d = up(c, cid, title="  A\n  B   C ").json()
+    assert d["title"] == "A B C"

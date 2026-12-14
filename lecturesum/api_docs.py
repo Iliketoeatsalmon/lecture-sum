@@ -72,8 +72,8 @@ def make_router(catalog: Catalog, worker=None) -> APIRouter:
         if catalog.course(course_id) is None:
             raise HTTPException(404, "ไม่พบวิชานี้")
         orig = file.filename or "slides.pdf"
-        name = (title or "").strip() or Path(orig).stem.strip()
-        name = (name or "slides")[:200]
+        name = " ".join(((title or "").strip() or Path(orig).stem).split())
+        name = (name or "slides")[:200].strip()
         tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
         h, size = hashlib.sha256(), 0
         try:

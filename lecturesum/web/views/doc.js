@@ -1,6 +1,6 @@
 // Document page: PDF viewer (iframe) + AI study pack panel.
 import { api } from '../api.js';
-import { esc, toast, navigate, safeColor } from '../app.js';
+import { esc, toast, navigate, safeDecode } from '../app.js';
 import { renderPack } from '../markdown.js';
 import { fmtDate } from './home.js';
 import { ask } from './settings.js';
@@ -8,7 +8,7 @@ import { ask } from './settings.js';
 const BUSY = ['queued', 'working'];
 
 export function renderDoc(el, state) {
-  const id = decodeURIComponent(state.route.arg || '');
+  const id = safeDecode(state.route.arg);
   const base = `/api/documents/${encodeURIComponent(id)}`;
   let doc = null, dead = false, sig = '', timer = null, page = 1, startedAt = 0;
   el.classList.add('docpage');
@@ -90,10 +90,12 @@ export function renderDoc(el, state) {
     } else if (st === 'done' && doc.pack_md) {
       startedAt = 0;
       const obs = doc.note_path ? `<a class="btn" href="obsidian://open?path=${encodeURIComponent(doc.note_path)}">เปิดใน Obsidian</a>` : '';
+      const warn = doc.pack_error ? `<div class="pstate"><div class="m perr">บันทึกลง Obsidian ไม่สำเร็จ: ${esc(doc.pack_error)}</div><button class="btn" id="pretry">ลองอีกครั้ง</button></div>` : '';
       box.innerHTML = `<div class="pbar"><b>📖 ชุดทบทวน</b><div class="sp"></div>${obs}<button class="btn" id="predo">สรุปใหม่</button></div>
-        <div class="pbody" id="pbody"></div>
+        ${warn}<div class="pbody" id="pbody"></div>
         <div class="m pfoot">${esc([doc.pack_model, doc.pack_updated_at ? fmtDate(doc.pack_updated_at) : ''].filter(Boolean).join(' · '))}</div>`;
       $('#pbody').appendChild(renderPack(doc.pack_md, (n) => goto(n)));
+      if ($('#pretry')) $('#pretry').onclick = startPack;
       $('#predo').onclick = async () => {
         if (await ask('สรุปสไลด์ใหม่?', 'ชุดทบทวนเดิมจะถูกแทนที่ด้วยผลสรุปใหม่', [{ label: 'ยกเลิก', value: false }, { label: 'สรุปใหม่', value: true, cta: true }])) startPack();
       };

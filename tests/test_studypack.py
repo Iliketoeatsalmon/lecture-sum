@@ -28,7 +28,7 @@ def test_run_argv(monkeypatch):
     out = studypack.run(pdf_path="/d/x.pdf", pages=3, title="T", course="C", model="sonnet")
     a = seen["argv"]
     assert out == "# X\nbody"
-    assert a[:3] == ["claude", "-p", "--model"] and a[a.index("--allowedTools") + 1] == "Read"
+    assert a[:3] == ["claude", "-p", "--model"] and a[a.index("--allowedTools") + 1] == "Read" and a[a.index("--tools") + 1] == "Read"
     assert a[a.index("--add-dir") + 1] == "/d" and "--bare" not in a and "--no-session-persistence" in a
     assert seen["kw"]["stdin"] == subprocess.DEVNULL
 
@@ -198,3 +198,19 @@ def test_pack_error_and_export_failure(env):
     process_pack(Worker(db, catalog=cat, run_pack=lambda **k: "# ok", export_pack=bad_export), d)
     g = cat.document(d.id)
     assert g.pack_status == "done" and g.pack_md == "# ok" and g.pack_error == "vault locked"
+
+
+def test_note_name_collision_between_docs(tmp_path):
+    cat = Catalog(DB(tmp_path / "t.db"))
+    _, d1 = mkdoc(tmp_path, cat)
+    vault = tmp_path / "v"
+    p1 = studypack_export.export(d1, "EE", "# A", vault=vault, folders=FOLDERS, date="2026-01-02")
+    d2 = cat.update_document(d1.id, note_path=None)  # a different doc, same title/day, no note yet
+    p2 = studypack_export.export(d2, "EE", "# B", vault=vault, folders=FOLDERS, date="2026-01-02")
+    assert p2 != p1 and p2.endswith("(2).md")
+    assert "# A" in open(p1).read() and "# B" in open(p2).read()
+
+
+def test_guard_none_result_raises(tmp_path):
+    with pytest.raises(core.SummaryError, match="ไม่สำเร็จ"):
+        studypack_export._guard(lambda: None, tmp_path, "d1", timeout=2)

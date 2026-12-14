@@ -46,6 +46,8 @@ def _guard(fn, vault, doc_id, timeout=30):
         raise core.SummaryError("รออนุญาตให้เข้าถึงโฟลเดอร์ Obsidian")
     if "err" in box:
         raise box["err"]
+    if res is None:
+        raise core.SummaryError("บันทึกลง Obsidian ไม่สำเร็จ — ลองอีกครั้ง")
     return res
 
 
@@ -66,7 +68,12 @@ def _export(doc, course_name, pack_md, vault, folders, date) -> str:
         p = Path(doc.note_path)
         if p.parent == out and p.is_file():
             note = p
-    note = note or out / f"{date} {title} - ชุดทบทวน.md"
+    if note is None:
+        note = out / f"{date} {title} - ชุดทบทวน.md"
+        k = 2
+        while note.exists():
+            note = out / f"{date} {title} - ชุดทบทวน ({k}).md"
+            k += 1
     course_dir = out.parent
     body = to_obsidian_md(core.strip_model_wrappers(pack_md), pdf_name=pdf.name)
     fm = core.frontmatter([("title", core.q(doc.title)), ("created", date),

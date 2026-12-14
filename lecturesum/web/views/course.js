@@ -1,9 +1,9 @@
 // Course page: header, record/import/slides actions, drop zone, tabs (classes / slides).
 import { api, upload } from '../api.js';
 import { askUseLocal } from '../local-sheet.js';
-import { esc, toast, navigate, safeColor } from '../app.js';
+import { esc, toast, navigate, safeColor, safeDecode, RENAME_NOTE } from '../app.js';
 import { mountRecordCard } from '../rec-ui.js';
-import { COLORS, swatchesHtml, bindSwatches } from '../courses.js';
+import { swatchesHtml, bindSwatches } from '../courses.js';
 import { jobRow, openSheet, fmtDate } from './home.js';
 import { ask } from './settings.js';
 
@@ -58,7 +58,7 @@ function docCard(d, reload) {
 }
 
 export function renderCourse(el, state) {
-  const cid = decodeURIComponent(state.route.arg || '');
+  const cid = safeDecode(state.route.arg);
   let dead = false, course = null, tab = lsGet(`ls.coursetab.${cid}`) === 'docs' ? 'docs' : 'jobs', rc = null;
   el.classList.add('coursepage');
   el.innerHTML = '<div class="loading">กำลังโหลด…</div>';
@@ -91,7 +91,7 @@ export function renderCourse(el, state) {
   const $$ = (s) => el.querySelector(s);
   function openRec() {
     const slot = $$('#recslot');
-    if (!slot || !course) return;
+    if (!slot || !course) return false;
     if (rc) rc.destroy();
     slot.hidden = false; slot.innerHTML = '';
     rc = mountRecordCard(slot, { preset: { course_id: course.id, course_name: course.name }, openForm: true });
@@ -144,7 +144,7 @@ export function renderCourse(el, state) {
   async function rename() {
     const v = $$('#cname').value.trim();
     if (!v || v === course.name) { $$('#cname').value = course.name; return; }
-    if (!(await patch({ name: v }))) $$('#cname').value = course.name;
+    if (await patch({ name: v })) toast(RENAME_NOTE, 'good'); else $$('#cname').value = course.name;
   }
   async function removeCourse() {
     const go = await ask(`ลบวิชา "${course.name}"?`, 'ลบได้เฉพาะวิชาที่ยังว่าง ถ้ามีคลาสหรือสไลด์ จะเสนอให้เก็บเข้าคลังแทน', [

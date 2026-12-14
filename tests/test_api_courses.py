@@ -89,7 +89,7 @@ def test_catalog_normalise_rename_orphans_and_case(tmp_path):
     cat.update_course(a.id, name="Z")
     j = db.get(orphan.id)
     assert j.course == "Z" and j.course_id == a.id
-    cat.migrate([{"name": "  "}, {"name": "q   r"}])
+    cat._seed([{"name": "  "}, {"name": "q   r"}])
     assert [x.name for x in cat.courses()] == ["Z", "q r"]
 
 

@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { esc, toast, fmtBytes, setTheme, safeColor } from '../app.js';
+import { esc, toast, fmtBytes, setTheme, safeColor, RENAME_NOTE } from '../app.js';
 
 import { COLORS, HEX, swatchesHtml, bindSwatches } from '../courses.js';
 export { COLORS };
@@ -94,7 +94,7 @@ export function renderSettings(el) {
     if (!dead && $('#courses')) paintCourses();
   }
   async function patchCourse(c, body) {
-    try { await api.patch(`/api/courses/${encodeURIComponent(c.id)}`, body); await loadCourses(); window.LS.refresh(); }
+    try { await api.patch(`/api/courses/${encodeURIComponent(c.id)}`, body); await loadCourses(); window.LS.refresh(); if (body.name) toast(RENAME_NOTE, 'good'); }
     catch (e) { toast(e.detail, 'err'); loadCourses(); }
   }
   async function archiveCourse(c) {

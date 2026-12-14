@@ -63,3 +63,44 @@ def test_existing_db_migrates_in_place(tmp_path):
     con.commit(); con.close()
     db = DB(p)
     assert db.get("a").course_id is None
+
+
+def test_migrate_runs_once_rename_delete_not_reseeded(cat):
+    db, c = cat
+    seed = [{"name": "CS210"}, {"name": "EE101"}]
+    c.migrate(seed)
+    cs = c.course_by_name("CS210")
+    c.update_course(cs.id, name="CS211")
+    ee = c.course_by_name("EE101")
+    c.delete_course(ee.id)
+    c.migrate(seed)
+    assert [x.name for x in c.courses()] == ["CS211"]
+    Catalog(db).migrate(seed)  # fresh Catalog on the same DB (relaunch)
+    assert [x.name for x in c.courses()] == ["CS211"]
+
+
+def test_migrate_existing_courses_without_flag_not_seeded(cat):
+    db, c = cat
+    c.create_course("Mine")
+    c._conn.execute("DELETE FROM meta"); c._conn.commit()
+    c.migrate([{"name": "Ghost"}])
+    assert [x.name for x in c.courses()] == ["Mine"]
+    assert c._conn.execute("SELECT 1 FROM meta WHERE key='courses_migrated'").fetchone()
+
+
+def test_ensure_course_unarchives(cat):
+    _, c = cat
+    a = c.create_course("EE")
+    c.update_course(a.id, archived=True)
+    assert c.ensure_course("ee").archived is False
+    assert [x.name for x in c.courses()] == ["EE"]
+
+
+def test_sweep_keeps_pdfs_when_no_rows(cat, tmp_path):
+    import os, time
+    _, c = cat
+    d = tmp_path / "docs" / "c1"; d.mkdir(parents=True)
+    f = d / "abc.pdf"; f.write_bytes(b"x")
+    old = time.time() - 3600; os.utime(f, (old, old))
+    c.sweep_orphans(tmp_path / "docs")
+    assert f.exists()

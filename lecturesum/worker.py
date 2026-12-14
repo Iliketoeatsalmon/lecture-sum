@@ -72,8 +72,12 @@ class Worker:
                 log.exception("next_pack failed")
                 pack = None
             if pack is not None:
-                process_pack(self, pack)
-                continue
+                try:
+                    process_pack(self, pack)
+                except Exception:
+                    log.exception("process_pack crashed")
+                else:
+                    continue
             self._pack_wake.wait(self.poll)
             self._pack_wake.clear()
 

@@ -48,7 +48,9 @@ export function navigate(h) { location.hash = h; }
 // instead of re-rendering; destroy() on any re-render or route change.
 let current = null;
 let openRecHook = null;
-export const courseRec = () => { if (openRecHook) { openRecHook(); return true; } return false; };
+export const courseRec = () => (openRecHook ? openRecHook() !== false : false);
+export const safeDecode = (s) => { try { return decodeURIComponent(s || ''); } catch (e) { return s || ''; } };
+export const RENAME_NOTE = 'เปลี่ยนชื่อแล้ว — โฟลเดอร์ใน Obsidian ไม่ถูกย้าย (โน้ตใหม่จะไปที่โฟลเดอร์ที่ชื่อตรงกับชื่อใหม่)';
 function route() {
   const r = parseHash();
   const name = r.parts[0] || 'home';
@@ -106,7 +108,7 @@ function renderSide() {
   const activeCourse = cur === 'course' ? state.route.arg : null;
   const s = state.status && state.status.storage;
   let h = `<div class="logo"><div class="mk">${icons.logo}</div><b>Lecture Sum</b></div>`;
-  for (const [k, href, ic, label] of NAV) h += `<a class="nv ${cur === k && !cq ? 'on' : ''}" href="${href}">${ic}${label}</a>`;
+  for (const [k, href, ic, label] of NAV) h += `<a class="nv ${cur === k ? 'on' : ''}" href="${href}">${ic}${label}</a>`;
   h += `<div class="nv dis">${icons.calendar}กำหนดส่ง<span class="n">เร็วๆ นี้</span></div>`;
   h += `<div class="nv dis">${icons.cards}ทวนสอบ (Flashcard)<span class="n">เร็วๆ นี้</span></div>`;
   h += '<div class="grp">วิชา</div>';

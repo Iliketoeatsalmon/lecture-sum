@@ -120,6 +120,9 @@ def make_router(db: DB, worker: Worker, catalog: Catalog | None = None) -> APIRo
     def patch_job(job_id: str, body: dict):
         need(job_id)
         fields = {k: v for k, v in body.items() if k in ("title", "course", "type", "lang")}
+        if "course" in body or body.get("course_id"):
+            cid, cname = resolve_course(catalog, body.get("course_id"), body.get("course"))
+            fields["course"], fields["course_id"] = cname, cid
         if "type" in fields:
             check_type(fields["type"])
         if "lang" in fields:
