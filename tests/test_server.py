@@ -190,7 +190,7 @@ def test_fs_guard_timeout_and_suggest_pending(tmp_path, monkeypatch):
     monkeypatch.setenv("LECTURE_SUM_HOME", str(tmp_path / "h"))
     config.save({"vault_path": str(tmp_path)})
     real = fs_guard.timed_out
-    monkeypatch.setattr(fs_guard, "timed_out", lambda fn, timeout=3.0: real(lambda: time.sleep(1), 0.1))
+    monkeypatch.setattr(fs_guard, "timed_out", lambda fn, timeout=3.0, key=None: real(lambda: time.sleep(1), 0.1))
     from fastapi.testclient import TestClient
     from lecturesum.db import DB
     from lecturesum.server import create_app
@@ -202,3 +202,22 @@ def test_fs_guard_timeout_and_suggest_pending(tmp_path, monkeypatch):
     assert c.put("/api/settings", json={"vault_path": str(tmp_path / "nope")}).status_code == 200
     st = storage.status(str(tmp_path))
     assert st.pending and not st.available
+
+
+def test_fs_guard_single_flight():
+    import threading, time
+    from lecturesum import fs_guard
+    fs_guard._cache.clear(); fs_guard._inflight.clear()
+    calls = []
+
+    def slow():
+        calls.append(1)
+        time.sleep(0.4)
+        return "x"
+    assert fs_guard.timed_out(slow, 0.05, key="k") == (False, None, True)
+    n = threading.active_count()
+    assert fs_guard.timed_out(slow, 0.05, key="k") == (False, None, True)  # no new thread
+    assert threading.active_count() == n and len(calls) == 1
+    time.sleep(0.6)
+    assert fs_guard.timed_out(slow, 0.05, key="k") == (True, "x", False)  # late result cached
+    assert len(calls) == 1

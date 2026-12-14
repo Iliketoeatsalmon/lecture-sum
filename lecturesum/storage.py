@@ -82,7 +82,7 @@ def status(audio_dir: str, timeout: float = 3.0) -> StorageStatus:
         free = shutil.disk_usage(_nearest_existing(p)).free if avail else 0
         return avail, free, _used_bytes(p)
 
-    ok, res, pending = fs_guard.timed_out(probe, timeout)
+    ok, res, pending = fs_guard.timed_out(probe, timeout, key=("status", str(p)))
     if not ok:  # blocked on a macOS folder-permission prompt (pending) or failed
         return StorageStatus(path=audio_dir, available=False, volume_name=name,
                              free_bytes=0, used_bytes=0, pending=pending)
@@ -103,8 +103,18 @@ def _month_dir(root: Path) -> Path:
 
 def allocate(audio_dir: str, job_id: str, ext: str) -> Path:
     root = Path(audio_dir).expanduser()
-    _require(root)
-    return _month_dir(root) / f"{job_id}.{ext}"
+
+    def prepare():
+        _require(root)
+        return _month_dir(root)
+
+    ok, month, pending = fs_guard.timed_out(prepare, key=("alloc", str(root)))
+    if pending:
+        raise StorageUnavailable("รออนุญาตให้ Lecture Sum เข้าถึงโฟลเดอร์ (ดูหน้าต่างของ macOS)")
+    if not ok:
+        _require(root)  # re-raise the real StorageUnavailable (or fall through to an OSError)
+        raise StorageUnavailable(f"สร้างโฟลเดอร์เก็บเสียงไม่ได้: {root}")
+    return month / f"{job_id}.{ext}"
 
 
 def import_file(src: Path, audio_dir: str, job_id: str) -> Path:

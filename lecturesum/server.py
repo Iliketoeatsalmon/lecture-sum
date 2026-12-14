@@ -90,7 +90,7 @@ def _system_router(db: DB, worker: Worker) -> APIRouter:
             vp = patch["vault_path"]
             if not isinstance(vp, str):
                 raise HTTPException(422, "ไม่พบโฟลเดอร์ Vault")
-            ok, isdir, pending = fs_guard.timed_out(lambda: Path(vp).expanduser().is_dir())
+            ok, isdir, pending = fs_guard.timed_out(lambda: Path(vp).expanduser().is_dir(), key=("vault_isdir", vp))
             if not pending and not isdir:  # pending = macOS permission prompt: accept the path
                 raise HTTPException(422, "ไม่พบโฟลเดอร์ Vault")
         will_move = bool(body.get("move_existing") and patch.get("audio_dir")
@@ -111,7 +111,8 @@ def _system_router(db: DB, worker: Worker) -> APIRouter:
             return []
         d = Path(cfg["vault_path"]).expanduser() / cfg["folders"]["lecture"]
         ok, names, pending = fs_guard.timed_out(
-            lambda: sorted(p.name for p in d.iterdir() if p.is_dir() and not p.name.startswith(".")))
+            lambda: sorted(p.name for p in d.iterdir() if p.is_dir() and not p.name.startswith(".")),
+            key=("suggest", str(d)))
         return JSONResponse(names if ok else [], headers={"X-Vault-Pending": "1"} if pending else None)
 
     @r.get("/events")
