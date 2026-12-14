@@ -3,17 +3,8 @@ import { api, postRaw } from './api.js';
 const MIMES = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
 const SLICE_MS = 10000, MAX_QUEUE = 30, WARN_BACKLOG = 3, DRAIN_MS = 20000;
 
-const MIC_TIMEOUT_MS = 15000;
-// Inside pywebview getUserMedia can hang forever (permission delegate); abort and stop any late stream.
 function getMic() {
-  const p = navigator.mediaDevices.getUserMedia({ audio: true });
-  if (!window.pywebview) return p;
-  return new Promise((resolve, reject) => {
-    let late = false;
-    const to = setTimeout(() => { late = true; const e = new Error('mic timeout'); e.code = 'mictimeout'; reject(e); }, MIC_TIMEOUT_MS);
-    p.then((s) => { clearTimeout(to); if (late) s.getTracks().forEach((t) => t.stop()); else resolve(s); },
-      (e) => { clearTimeout(to); if (!late) reject(e); });
-  });
+  return navigator.mediaDevices.getUserMedia({ audio: true });
 }
 
 export function pickMime() {
@@ -108,7 +99,7 @@ export function createRecorder({ onLevel = () => {}, onTime = () => {}, onState 
     if (st !== 'idle' && st !== 'ended' && st !== 'error') throw new Error('busy');
     const mime = pickMime();
     if (mime === null) { const e = new Error('MediaRecorder unavailable'); e.code = 'nomr'; throw e; }
-    stream = await getMic(); // throws NotAllowed etc.; in pywebview a hung prompt times out (code 'mictimeout')
+    stream = await getMic(); // throws NotAllowed etc.
     try {
       job = await api.post('/api/recordings', { ...meta, mime: mime || 'audio/mp4' });
     } catch (e) { cleanup(); unguard(); throw e; }

@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import config, events, health, recording, storage
+from . import config, events, health, native_rec, recording, storage
 from .api_jobs import make_router
 from .db import DB
 from .worker import Worker
@@ -61,6 +61,7 @@ def _system_router(db: DB, worker: Worker) -> APIRouter:
         return {"version": _version(), "claude": health.claude_status(),
                 "model": health.model_status(cfg["whisper_model"]),
                 "storage": storage.status(cfg["audio_dir"]).to_dict(),
+                "native_available": native_rec.available(),
                 "settings_onboarded": bool(cfg.get("onboarded")),
                 "move": dict(move)}
 
@@ -152,6 +153,7 @@ def create_app(db: DB, worker: Worker, *, web_dir: Path | None = None) -> FastAP
     app.include_router(_system_router(db, worker))
     rec = recording.router(db, worker)
     app.include_router(rec)
+    app.include_router(native_rec.router(db, worker, rec.finalize))
 
     def _watch() -> None:
         while not events.closing.wait(10):

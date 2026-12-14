@@ -87,6 +87,19 @@ export function renderSettings(el) {
     paintCourses();
   }
 
+  async function loadMics() {
+    let list = [];
+    try { list = await api.get('/api/native/devices'); } catch (e) { return; }
+    if (dead || !$('#mic')) return;
+    const cur = cfg.input_device || 'default';
+    const names = list.map((d) => (d.index === 'default' ? 'default' : d.name));
+    if (!names.includes(cur)) list.push({ index: cur, name: cur });
+    $('#mic').innerHTML = list.map((d) => { const v = d.index === 'default' ? 'default' : d.name; return `<option value="${esc(v)}">${esc(d.name)}</option>`; }).join('');
+    $('#mic').value = cur;
+    $('#mic-card').hidden = false;
+    $('#mic').onchange = () => save({ input_device: $('#mic').value });
+  }
+
   function build() {
     const f = cfg.folders || {};
     el.innerHTML = `<div class="topbar"><h2>ตั้งค่า</h2></div><div class="setgrid">
@@ -102,6 +115,8 @@ export function renderSettings(el) {
       <div class="frow"><input id="audio" value="${esc(cfg.audio_dir)}"><button class="btn" data-pick="#audio">เลือก…</button></div>
       <div class="stat" id="st-audio"></div>
       <div class="acts"><button class="btn cta" id="s-audio">บันทึก</button></div></section>
+    <section class="card" id="mic-card" hidden><h3>🎤 ไมโครโฟน</h3>
+      <select id="mic"><option value="default">ค่าเริ่มต้นของระบบ</option></select></section>
     <section class="card"><h3>🌐 ภาษาเริ่มต้น</h3>
       <select id="lang"><option value="auto">ตรวจเอง</option><option value="en">English</option><option value="th">ไทย</option></select></section>
     <section class="card"><h3>🎨 ธีม</h3><div class="sw" id="theme">
@@ -133,6 +148,7 @@ export function renderSettings(el) {
       if (mv === null) return;
       if (await save(mv ? { audio_dir: dir, move_existing: true } : { audio_dir: dir })) { clearTimeout(timer); poll(); }
     };
+    if (window.LS.state.status && window.LS.state.status.native_available) loadMics();
     $('#lang').onchange = () => save({ default_lang: $('#lang').value });
     $('#theme').querySelectorAll('button').forEach((b) => {
       b.onclick = async () => { await setTheme(b.dataset.t); cfg.theme = b.dataset.t; $('#theme').querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b)); };

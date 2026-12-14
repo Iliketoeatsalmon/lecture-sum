@@ -17,6 +17,7 @@ DEFAULTS = {
     "folders": {"lecture": "Lectures", "meeting": "Meetings", "memo": "Voice Memos"},
     "whisper_rate": 0.03,
     "onboarded": False,
+    "input_device": "default",
     "claude_model": "sonnet",
     "whisper_model": "mlx-community/whisper-large-v3-turbo",
 }

@@ -12,11 +12,10 @@ import urllib.request
 import webbrowser
 from pathlib import Path
 
-from . import events, paths, recording
+from . import events, native_rec, paths, recording
 
 WEB_DIR = Path(__file__).parent / "web"
 log = logging.getLogger("lecturesum.desktop")
-PERM_GRANT, PERM_DENY = 1, 2  # WKPermissionDecision
 
 
 def free_port() -> int:
@@ -79,6 +78,9 @@ def _focus_existing() -> int:
     return 0
 
 
+MIC_SETTINGS_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+
+
 class Api:
     """Exposed to the web UI as window.pywebview.api."""
 
@@ -92,38 +94,18 @@ class Api:
         res = self.window.create_file_dialog(kind)
         return res[0] if res else None
 
+    def open_mic_settings(self) -> None:
+        subprocess.run(["open", MIC_SETTINGS_URL])
+
     def open_in_browser(self, path: str) -> None:
         if not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):
             raise ValueError("path must start with a single '/'")
         webbrowser.open(f"http://127.0.0.1:{self.port}{path}")
 
 
-def _patch_mic_permission() -> None:
-    """Grant getUserMedia for 127.0.0.1 in pywebview's WKUIDelegate (macOS)."""
-    if sys.platform != "darwin":
-        return
-    try:
-        import objc
-        from webview.platforms import cocoa
-
-        def grant(self, webView, origin, frame, mtype, handler):
-            try:
-                handler(PERM_GRANT if str(origin.host()) == "127.0.0.1" else PERM_DENY)
-            except Exception:
-                log.exception("media permission handler failed")
-
-        sel = b"webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:"
-        # decisionHandler is a block: without metadata PyObjC cannot call it. Index 6 = self, _cmd, 4 args, handler.
-        objc.registerMetaDataForSelector(b"NSObject", sel, {"arguments": {6: {"callable": {
-            "retval": {"type": b"v"}, "arguments": {0: {"type": b"^v"}, 1: {"type": b"q"}}}}}})
-        cocoa.BrowserView.BrowserDelegate.webView_requestMediaCapturePermissionForOrigin_initiatedByFrame_type_decisionHandler_ = \
-            objc.selector(grant, selector=sel, signature=b"v@:@@@q@?")
-    except Exception:
-        log.exception("mic permission patch failed")
-
-
 def _cleanup(worker, server, lock) -> None:
     for step in (events.closing.set,
+                 native_rec.shutdown,
                  recording.shutdown,
                  lambda: worker and worker.stop(),
                  lambda: server and setattr(server, "should_exit", True),
@@ -190,7 +172,6 @@ def run() -> int:
             return True
 
         window.events.closing += on_closing
-        _patch_mic_permission()
         webview.start(debug=os.environ.get("LECTURE_SUM_DEBUG") == "1", private_mode=False)
         return 0
     finally:

@@ -166,6 +166,7 @@ def router(db: DB, worker: Worker, clock=time.monotonic) -> APIRouter:
             events.bump()
 
     r.watchdog = watchdog
+    r.finalize = finalize
 
     def create(body: NewRecording):
         check_type(body.type)

@@ -1,5 +1,7 @@
 // Recording controller (singleton, survives navigation) + record card UI.
 import { createRecorder } from './recorder.js';
+import { createNativeRecorder } from './native-recorder.js';
+import { api } from './api.js';
 import { esc, toast } from './app.js';
 import { typeInfo } from './icons.js';
 import { askUseLocal } from './local-sheet.js';
@@ -10,16 +12,18 @@ const subs = new Set();
 const tell = (kind) => subs.forEach((f) => f(kind));
 let formEl = null; // currently mounted form, so toggle() can use its values
 
-const recorder = createRecorder({
+const handlers = {
   onLevel: (v) => { R.hist.push(v); R.hist.shift(); tell('tick'); },
   onTime: (t) => { R.time = t; tell('tick'); },
   onState: (st, info) => {
     R.backlog = info.backlog || 0; R.warn = !!info.warn; R.retrying = !!info.retrying;
+    if (st === 'starting') { R.hint = true; tell('phase'); return; }
+    if (st === 'recording' && recorder === nativeRec) R.error = info.error || null;
     if (st === 'recording') R.phase = 'recording';
     else if (st === 'stopping') R.phase = 'stopping';
     else if (st === 'error') { R.phase = 'recording'; R.error = info.error; }
     else if (st === 'ended') {
-      R.phase = 'idle'; R.error = null; R.time = 0; R.hist.fill(0);
+      R.phase = 'idle'; R.error = null; R.hint = false; R.time = 0; R.hist.fill(0);
       if (info.error) toast(info.error, 'err');
       if (info.diskFull) toast('ดิสก์เต็ม — เก็บส่วนที่อัดได้แล้ว', 'err');
       if (info.job && info.job.discarded) toast('ไม่มีเสียงที่อัดได้ — ไม่ได้สร้างงาน');
@@ -28,7 +32,13 @@ const recorder = createRecorder({
     }
     tell('phase');
   },
-});
+};
+const browserRec = createRecorder(handlers);
+const nativeRec = createNativeRecorder(handlers);
+let nativeAvail = false;
+api.get('/api/status').then((s) => { nativeAvail = !!s.native_available; }).catch(() => {});
+const useNative = () => !!window.pywebview || nativeAvail;
+let recorder = browserRec; // the one used by the current/next recording
 
 export const isRecording = () => R.phase === 'recording' || R.phase === 'stopping';
 export const pinNow = async () => {
@@ -53,6 +63,7 @@ export function mountRecPill(el) {
   const paint = (kind) => {
     const on = R.phase === 'recording' || (R.phase === 'stopping' && !R.starting);
     el.hidden = !on;
+    el.title = R.error || '';
     if (!on) { el.innerHTML = ''; return; }
     if (kind === 'tick' && el.firstChild) { el.querySelector('.t').textContent = fmtClock(R.time); return; }
     el.innerHTML = `<span class="dot"></span><span class="t">${fmtClock(R.time)}</span>`
@@ -84,25 +95,26 @@ function readForm(f) {
   return m;
 }
 
-function fallbackSheet() {
+function permissionSheet(msg) {
   const sc = document.createElement('div');
   sc.className = 'scrim';
-  sc.innerHTML = `<div class="sheet"><h3>อัดในหน้าต่างแอปไม่ได้</h3>
-    <div style="font-size:13px;color:var(--ink2)">เปิดอัดในเบราว์เซอร์แทน — ไฟล์ที่อัดจะเข้ามาในแอปนี้เหมือนเดิม</div>
-    <div class="acts"><button class="btn" data-x>ปิด</button><button class="btn cta" data-o>เปิดอัดในเบราว์เซอร์</button></div></div>`;
+  sc.innerHTML = `<div class="sheet"><h3>ไม่ได้รับสิทธิ์ไมโครโฟน</h3>
+    <div style="font-size:13px;color:var(--ink2)">${esc(msg)}</div>
+    <div class="acts"><button class="btn" data-x>ปิด</button><button class="btn cta" data-o>เปิด System Settings</button></div></div>`;
   document.body.appendChild(sc);
   const close = () => sc.remove();
   sc.querySelector('[data-x]').onclick = close;
   sc.onclick = (e) => { if (e.target === sc) close(); };
   sc.querySelector('[data-o]').onclick = async () => {
-    try { await window.pywebview.api.open_in_browser('/#/record'); } catch (e) { toast('เปิดเบราว์เซอร์ไม่สำเร็จ', 'err'); }
+    try { await window.pywebview.api.open_mic_settings(); } catch (e) { toast('เปิด System Settings ไม่สำเร็จ', 'err'); }
     close();
   };
 }
 
 async function start(meta) {
   if (R.phase !== 'idle') return;
-  R.phase = 'stopping'; R.starting = true; tell('phase');
+  recorder = useNative() ? nativeRec : browserRec;
+  R.phase = 'stopping'; R.starting = true; R.hint = false; tell('phase');
   try {
     lsSet('ls.rectype', meta.type); lsSet('ls.reccourse', meta.course || '');
     try { await recorder.start(meta); }
@@ -114,7 +126,8 @@ async function start(meta) {
   } catch (e) {
     R.phase = 'idle'; R.starting = false; tell('phase');
     const micFail = e && (['NotAllowedError', 'NotSupportedError', 'TypeError', 'NotFoundError'].includes(e.name) || e.code === 'nomr' || e.code === 'mictimeout');
-    if (window.pywebview && micFail) fallbackSheet();
+    if (e && e.permission) permissionSheet(e.detail);
+    else if (micFail && window.pywebview) toast('เริ่มอัดไม่สำเร็จ', 'err');
     else if (e && e.name === 'NotAllowedError') toast('ไม่ได้รับอนุญาตใช้ไมค์ — เปิดสิทธิ์ไมค์ในเบราว์เซอร์/ระบบ', 'err');
     else if (e && e.code === 'nomr') toast('เบราว์เซอร์นี้อัดเสียงไม่ได้', 'err');
     else if (e && e.name === 'NotFoundError') toast('ไม่พบไมโครโฟน', 'err');
@@ -140,7 +153,7 @@ export function mountRecordCard(el, { focused = false } = {}) {
       el.querySelector('#pin').onclick = pinNow;
       el.querySelector('#stp').onclick = el.querySelector('#stop').onclick = () => recorder.stop();
     } else if (R.phase === 'stopping') {
-      el.innerHTML = `<div class="rb busy"><span class="spin big"></span></div><div class="tm">${R.starting ? 'กำลังเริ่ม…' : 'กำลังบันทึก…'}</div>`;
+      el.innerHTML = `<div class="rb busy"><span class="spin big"></span></div><div class="tm">${R.starting ? (R.hint ? 'รอสิทธิ์ไมโครโฟน… (กดอนุญาตในหน้าต่างของ macOS)' : 'กำลังเริ่ม…') : 'กำลังบันทึก…'}</div>`;
     } else if (local === 'form') {
       const names = [...new Set([...((st.settings && st.settings.courses) || []).map((c) => c.name), ...(st.suggest || [])])];
       const d = defaults();

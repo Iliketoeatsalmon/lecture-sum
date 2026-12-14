@@ -29,13 +29,23 @@ iconutil -c icns "$SET" -o "$APP/Contents/Resources/AppIcon.icns"
 # plist
 sed "s/@VERSION@/$VERSION/g" "$APP_ROOT/packaging/Info.plist.in" > "$APP/Contents/Info.plist"
 
-# launcher
-cat > "$APP/Contents/MacOS/LectureSum" <<LAUNCH
+# run.sh: the real launch logic (login-shell PATH + fallbacks)
+cat > "$APP/Contents/Resources/run.sh" <<LAUNCH
 #!/bin/bash
 LOGIN_PATH="\$(/bin/zsh -lc 'printf %s "\$PATH"' 2>/dev/null || true)"
 export PATH="\${LOGIN_PATH:+\$LOGIN_PATH:}/opt/homebrew/bin:/usr/local/bin:\$HOME/.local/bin:\$PATH"
 exec "$APP_ROOT/.venv/bin/lecture-sum" app
 LAUNCH
+chmod +x "$APP/Contents/Resources/run.sh"
+
+# MacOS/LectureSum: compiled launcher that spawns run.sh and waits (mic permission goes to this app)
+if command -v clang >/dev/null 2>&1 && clang -O2 -mmacosx-version-min=13.0 \
+    -o "$APP/Contents/MacOS/LectureSum" "$APP_ROOT/packaging/launcher.c"; then
+  :
+else
+  echo "เตือน: ไม่มี clang/คอมไพล์ไม่สำเร็จ — ใช้ launcher แบบ bash แทน; อัดเสียงในแอปอาจไม่ได้สิทธิ์ไมโครโฟน" >&2
+  cp "$APP/Contents/Resources/run.sh" "$APP/Contents/MacOS/LectureSum"
+fi
 chmod +x "$APP/Contents/MacOS/LectureSum"
 
 codesign --force --deep -s - "$APP" 2>/dev/null || echo "เตือน: ลงชื่อ (codesign) ไม่สำเร็จ แต่แอปยังใช้ได้" >&2
