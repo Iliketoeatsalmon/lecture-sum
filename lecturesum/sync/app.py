@@ -24,7 +24,7 @@ def create_sync_app(db, catalog, worker, auth, fingerprint) -> FastAPI:
         did = auth.verify(tok)
         if did is None:
             from fastapi import HTTPException
-            raise HTTPException(401, "unauthorized")
+            raise HTTPException(401, "unauthorized", headers={"WWW-Authenticate": "Bearer"})
         return did
 
     @app.get("/sync/v1/hello")

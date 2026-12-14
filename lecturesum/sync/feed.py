@@ -7,12 +7,19 @@ from ..api_courses import course_dict
 from ..api_jobs import job_to_dict
 
 
+PRIVATE = ("path", "note_path", "audio_path", "transcript_note_path")
+
+
+def scrub(d: dict) -> dict:
+    return {k: v for k, v in d.items() if k not in PRIVATE}
+
+
 def doc_dict(catalog, d, *, with_pack: bool = False) -> dict:
     c = catalog.course(d.course_id)
     out = {**asdict(d), "course_name": c.name if c else None}
     if not with_pack:
         out.pop("pack_md", None)
-    return out
+    return scrub(out)
 
 
 def _data(db, catalog, entity: str, eid: str):
@@ -24,7 +31,7 @@ def _data(db, catalog, entity: str, eid: str):
         return doc_dict(catalog, d) if d else None
     if entity == "job":
         j = db.get(eid)
-        return job_to_dict(j, db) if j else None
+        return scrub(job_to_dict(j, db)) if j else None
     if entity == "ink":
         doc_id, _, page = eid.rpartition(":")
         with db.lock:

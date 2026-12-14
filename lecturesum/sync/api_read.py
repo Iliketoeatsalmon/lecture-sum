@@ -12,6 +12,7 @@ from .. import events, storage
 from ..api_courses import course_dict
 from ..api_jobs import job_to_dict
 from . import feed
+from .schema import latest_seq
 
 
 def make_router(db, catalog) -> APIRouter:
@@ -20,13 +21,13 @@ def make_router(db, catalog) -> APIRouter:
     @r.get("/changes")
     async def changes(since: int = 0, limit: int = 500, wait: float = 0):
         wait = max(0.0, min(wait, 25.0))
-        v0 = events.version()
+        v0, s0 = events.version(), latest_seq(db)
         out = await asyncio.to_thread(feed.changes, db, catalog, since, limit)
         end = time.monotonic() + wait
         while not out["items"] and time.monotonic() < end:
             await asyncio.sleep(0.25)
-            if events.version() != v0:
-                v0 = events.version()
+            if events.version() != v0 or latest_seq(db) != s0:
+                v0, s0 = events.version(), latest_seq(db)
                 out = await asyncio.to_thread(feed.changes, db, catalog, since, limit)
         return out
 
@@ -40,7 +41,7 @@ def make_router(db, catalog) -> APIRouter:
         j = db.get(job_id)
         if j is None:
             raise HTTPException(404, "ไม่พบงานนี้")
-        return job_to_dict(j, db, include_segments=True)
+        return feed.scrub(job_to_dict(j, db, include_segments=True))
 
     @r.get("/jobs/{job_id}/audio")
     def audio(job_id: str):

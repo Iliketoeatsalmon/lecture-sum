@@ -85,7 +85,10 @@ def test_pagination(env):
     while a["more"]:
         a = c.get(f"/sync/v1/changes?since={a['cursor']}&limit=2").json()
         seen += a["items"]
-    assert len([i for i in seen if i["entity"] == "course"]) >= 5
+    ids = [(i["entity"], i["id"]) for i in seen]
+    assert len(ids) == len(set(ids))
+    full = c.get("/sync/v1/changes?since=0&limit=1000").json()["items"]
+    assert set(ids) == {(i["entity"], i["id"]) for i in full}
 
 
 def test_longpoll_wakes_early(env):
@@ -118,3 +121,40 @@ def test_details_and_range(env):
     assert "segments" in j and "pins" in j and "summary_md" in j
     assert c.get(f"/sync/v1/jobs/{job.id}/audio").status_code == 404
     assert any(x["id"] == course.id for x in c.get("/sync/v1/courses").json())
+
+
+def test_longpoll_wakes_without_bump(env):
+    c, db, cat, *_ = env
+    since = c.get("/sync/v1/changes?since=0&limit=1000").json()["cursor"]
+    threading.Timer(0.3, lambda: cat.create_course("NoBump")).start()
+    t = time.monotonic()
+    out = c.get(f"/sync/v1/changes?since={since}&wait=10").json()
+    assert time.monotonic() - t < 5 and out["items"][0]["data"]["name"] == "NoBump"
+
+
+def test_no_server_paths(env):
+    c, db, cat, _, tmp = env
+    course = cat.create_course("P")
+    doc = _doc(cat, tmp, course)
+    job = db.create_job(title="L", type="lecture", course="P", lang="en", audio_path=str(tmp / "a.m4a"))
+    bad = ("path", "note_path", "audio_path", "transcript_note_path")
+    blobs = c.get("/sync/v1/changes?since=0").json()["items"]
+    blobs = [i["data"] for i in blobs] + [c.get(f"/sync/v1/documents/{doc.id}").json(),
+                                          c.get(f"/sync/v1/jobs/{job.id}").json()]
+    for b in blobs:
+        assert not set(bad) & set(b)
+
+
+def test_every_route_requires_auth(env):
+    c, *_ = env
+    anon = TestClient(c.app)
+    n = 0
+    for rt in c.app.routes:
+        p = getattr(rt, "path", "")
+        if not p.startswith("/sync/v1/") or p.endswith(("/hello", "/pair")):
+            continue
+        for m in rt.methods - {"HEAD", "OPTIONS"}:
+            r = anon.request(m, p.replace("{job_id}", "x").replace("{doc_id}", "x"))
+            assert r.status_code == 401 and r.headers["www-authenticate"] == "Bearer", p
+            n += 1
+    assert n >= 6
