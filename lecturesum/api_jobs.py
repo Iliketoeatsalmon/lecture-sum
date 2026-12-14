@@ -12,7 +12,7 @@ from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import config, core, importers, peaks, storage
+from . import core, importers, peaks, storage
 from .catalog import Catalog
 from .db import DB, Job
 from .worker import Worker

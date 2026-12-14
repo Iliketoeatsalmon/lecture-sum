@@ -11,7 +11,13 @@ from .. import paths
 MAX_CHUNK = 8 * 1024 * 1024
 MAX_TOTAL = 2 * 1024 * 1024 * 1024
 
-_lock = threading.Lock()
+_locks: dict[str, threading.Lock] = {}
+_guard = threading.Lock()
+
+
+def lock_for(key: str) -> threading.Lock:
+    with _guard:
+        return _locks.setdefault(key, threading.Lock())
 
 
 class OffsetMismatch(Exception):
@@ -37,7 +43,7 @@ def offset(upload_id: str) -> int:
 def append(upload_id: str, at: int, data: bytes) -> int:
     """Append `data` at offset `at`; returns the new offset."""
     p = part_path(upload_id)
-    with _lock:
+    with lock_for(upload_id):
         cur = offset(upload_id)
         if at != cur:
             raise OffsetMismatch(cur)

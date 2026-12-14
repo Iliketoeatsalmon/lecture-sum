@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+from contextlib import ExitStack
 import tempfile
 from datetime import datetime
 
@@ -12,10 +13,13 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 
 from .. import events, importers
+from ..importers import _unlink
 from ..api_courses import _check, course_dict
 from ..api_docs import MAX_BYTES as MAX_PDF
 from ..api_jobs import check_lang, check_type, job_to_dict
 from . import feed, uploads
+
+AUDIO_EXTS = {"m4a", "mp3", "wav", "aac", "webm", "ogg", "opus", "flac", "mp4", "caf", "aiff"}
 
 MAX_INK = 5 * 1024 * 1024
 MAX_PINS = 500
@@ -31,9 +35,9 @@ def hexid(v, what: str = "id") -> str:
 def parse_ts(v) -> datetime:
     try:
         dt = datetime.fromisoformat(str(v).strip())
-    except ValueError:
-        raise HTTPException(422, "เวลาไม่ถูกต้อง") from None
-    return dt.astimezone()  # naive -> local
+        return dt.astimezone()
+    except (ValueError, OverflowError, OSError):
+        raise HTTPException(422, "เวลาไม่ถูกต้อง") from None  # naive -> local
 
 
 def _too_big(msg="ข้อมูลใหญ่เกินไป"):
@@ -89,6 +93,9 @@ def make_router(db, catalog, worker, require) -> APIRouter:
         try:
             c = catalog.create_course(name, body.get("color"), course_id=cid)
         except ValueError:
+            again = catalog.course(cid)
+            if again:
+                return course_dict(again, catalog.counts())
             clash = catalog.course_by_name(name)
             return JSONResponse({"detail": "ชื่อวิชานี้มีอยู่แล้ว", "id": clash.id if clash else None}, status_code=409)
         return ok(201, course_dict(c, catalog.counts()))
@@ -119,7 +126,9 @@ def make_router(db, catalog, worker, require) -> APIRouter:
             doc, dup = await run_in_threadpool(importers.store_document, catalog, tmp.name, course_id, name,
                                                os.path.basename(orig), h.hexdigest(), size, did)
         finally:
-            uploads_unlink(tmp.name)
+            _unlink(tmp.name)
+        if dup and doc.id == did:
+            return feed.doc_dict(catalog, doc)
         if dup:
             return {**feed.doc_dict(catalog, doc), "duplicate": True}
         return ok(201, feed.doc_dict(catalog, doc))
@@ -162,30 +171,39 @@ def make_router(db, catalog, worker, require) -> APIRouter:
         if body.get("kind") != "job":
             raise HTTPException(422, "kind ไม่ถูกต้อง")
         jid, course_id = hexid(body.get("id")), hexid(body.get("course_id"), "course_id")
-        existing = db.get(jid)
-        if existing:
-            uploads.discard(upload_id)
-            return feed.scrub(job_to_dict(existing, db))
         typ, lang = body.get("type") or "lecture", body.get("lang")
         check_type(typ)
         check_lang(lang)
         pins = _pins(body.get("pins"))
+        ext = str(body.get("ext") or "m4a").lower().lstrip(".")
+        if ext not in AUDIO_EXTS:
+            raise HTTPException(422, "ext ไม่ถูกต้อง")
         created = None
         if body.get("recorded_at"):
             created = parse_ts(body["recorded_at"]).replace(tzinfo=None).isoformat(timespec="microseconds")
-            created = created.replace(".000000", "")
-        if catalog.course(course_id) is None:
-            raise HTTPException(404, "ไม่พบวิชานี้")
-        part = uploads.part_path(upload_id)
-        if not part.is_file():
-            raise HTTPException(404, "ไม่พบไฟล์ที่อัปโหลด")
         title = " ".join(str(body.get("title") or "").split())[:200] or "Recording"
-        job = await run_in_threadpool(importers.import_audio, db, catalog, worker, str(part), title, typ,
-                                      None, lang, bool(body.get("use_local")), course_id, jid, created, pins)
-        if isinstance(job, JSONResponse):
-            return job
-        uploads.discard(upload_id)
-        return ok(201, feed.scrub(job_to_dict(job, db)))
+
+        def run():
+            with ExitStack() as st:
+                for k in sorted({"u" + upload_id, "j" + jid}):
+                    st.enter_context(uploads.lock_for(k))
+                existing = db.get(jid)
+                if existing:
+                    uploads.discard(upload_id)
+                    return JSONResponse(feed.scrub(job_to_dict(existing, db)))
+                if catalog.course(course_id) is None:
+                    raise HTTPException(404, "ไม่พบวิชานี้")
+                part = uploads.part_path(upload_id)
+                if not part.is_file():
+                    raise HTTPException(404, "ไม่พบไฟล์ที่อัปโหลด")
+                job = importers.import_audio(db, catalog, worker, str(part), title, typ, None, lang,
+                                             bool(body.get("use_local")), course_id, jid, created, pins, ext)
+                if isinstance(job, JSONResponse):
+                    return job
+                uploads.discard(upload_id)
+                return ok(201, feed.scrub(job_to_dict(job, db)))
+
+        return await run_in_threadpool(run)
 
     # ---- ink
     def _need_doc(doc_id: str):
@@ -196,6 +214,7 @@ def make_router(db, catalog, worker, require) -> APIRouter:
 
     @r.get("/documents/{doc_id}/ink")
     def ink_list(doc_id: str):
+        _need_doc(doc_id)
         with db.lock:
             rows = db.conn.execute("SELECT page, updated_at, length(data) AS n FROM ink WHERE doc_id=? ORDER BY page",
                                    (doc_id,)).fetchall()
@@ -203,6 +222,7 @@ def make_router(db, catalog, worker, require) -> APIRouter:
 
     @r.get("/documents/{doc_id}/ink/{page}")
     def ink_get(doc_id: str, page: int):
+        _need_doc(doc_id)
         with db.lock:
             row = db.conn.execute("SELECT data, updated_at FROM ink WHERE doc_id=? AND page=?",
                                   (doc_id, page)).fetchone()
@@ -249,6 +269,7 @@ def make_router(db, catalog, worker, require) -> APIRouter:
 
     @r.delete("/documents/{doc_id}/ink/{page}")
     def ink_delete(doc_id: str, page: int):
+        _need_doc(doc_id)
         with db.lock:
             cur = db.conn.execute("DELETE FROM ink WHERE doc_id=? AND page=?", (doc_id, page))
             db.conn.commit()
@@ -259,9 +280,3 @@ def make_router(db, catalog, worker, require) -> APIRouter:
 
     return r
 
-
-def uploads_unlink(p) -> None:
-    try:
-        os.unlink(p)
-    except OSError:
-        pass

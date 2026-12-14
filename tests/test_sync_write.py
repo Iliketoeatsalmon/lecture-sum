@@ -88,7 +88,7 @@ def test_upload_resume_finish(env):
     assert r.status_code == 201, r.text
     j = r.json()
     assert j["id"] == ID and j["status"] == "queued" and j["pins"] == [{"t": 1.5, "label": "x"}]
-    assert j["created_at"] == "2026-01-05T10:00:00" and "audio_path" not in j
+    assert j["created_at"] == "2026-01-05T10:00:00.000000" and "audio_path" not in j
     assert not uploads.part_path(ID2).exists()
     assert W.woke >= 1
     r = c.post(u + "/finish", json=body)
@@ -162,3 +162,50 @@ def test_ink_lww(env):
     ch = c.get("/sync/v1/changes").json()["items"]
     assert any(i.get("entity") == "ink" for i in ch)
     assert c.delete(p + "/1").status_code == 200 and c.get(p + "/1").status_code == 404
+
+
+def _race(fn, n=6):
+    import threading
+    out, ts = [], [threading.Thread(target=lambda: out.append(fn())) for _ in range(n)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    return out
+
+
+def test_concurrent_creates(env):
+    c, db, cat = env
+    rs = _race(lambda: c.post("/sync/v1/courses", json={"id": ID, "name": "Math"}).status_code)
+    assert sorted(set(rs)) in ([200, 201], [201]) and rs.count(201) == 1 and len(cat.courses()) == 1
+    f = {"file": ("a.pdf", b"%PDF-1.4 hi", "application/pdf")}
+    rs = _race(lambda: c.post(f"/sync/v1/courses/{ID}/documents", files=f, data={"id": ID2}).status_code)
+    assert set(rs) <= {200, 201} and rs.count(201) <= 1
+    assert len(cat.documents()) == 1
+    from pathlib import Path
+    assert Path(cat.document(ID2).path).is_file()
+    c.put(f"/sync/v1/uploads/{ID2}?offset=0", content=b"A")
+    body = {"kind": "job", "id": ID, "course_id": ID, "title": "t"}
+    rs = _race(lambda: c.post(f"/sync/v1/uploads/{ID2}/finish", json=body).status_code)
+    assert set(rs) <= {200, 201} and rs.count(201) == 1 and len(db.list()) == 1
+
+
+def test_finish_ext_and_recorded_at(env):
+    c, db, cat = env
+    cat.create_course("M", course_id=ID)
+    u = f"/sync/v1/uploads/{ID2}"
+    c.put(u + "?offset=0", content=b"AA")
+    base = {"kind": "job", "id": ID, "course_id": ID, "title": "t"}
+    assert c.post(u + "/finish", json={**base, "recorded_at": "garbage"}).status_code == 422
+    assert c.post(u + "/finish", json={**base, "ext": "exe"}).status_code == 422
+    r = c.post(u + "/finish", json={**base, "ext": "mp3"})
+    assert r.status_code == 201
+    assert db.get(ID).audio_path.endswith(".mp3")
+    c.put(f"/sync/v1/uploads/{ID}?offset=0", content=b"AA")
+    r = c.post(f"/sync/v1/uploads/{ID}/finish", json={**base, "id": ID2})
+    assert db.get(ID2).audio_path.endswith(".m4a")
+
+
+def test_ink_missing_doc_404(env):
+    c, *_ = env
+    for m in (c.get, c.delete):
+        assert m(f"/sync/v1/documents/{ID}/ink/1").status_code == 404
+    assert c.get(f"/sync/v1/documents/{ID}/ink").status_code == 404
