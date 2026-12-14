@@ -81,7 +81,8 @@ def build_cmd(device: str, path: str) -> list[str]:
     return [peaks._ffmpeg(), "-y", "-hide_banner", "-nostats", "-loglevel", "error",
             "-f", "avfoundation", "-i", f":{device or 'default'}",
             "-map", "0:a", "-ac", "1", "-ar", "48000", "-c:a", "aac", "-b:a", "96k",
-            "-f", "mp4", "-movflags", "+frag_keyframe+empty_moov+default_base_moof", path,
+            "-f", "mp4", "-movflags", "+frag_keyframe+empty_moov+default_base_moof",
+            "-frag_duration", "1000000", "-flush_packets", "1", path,
             "-map", "0:a", "-ac", "1", "-ar", "8000", "-f", "s16le", "-flush_packets", "1", "pipe:1"]
 
 

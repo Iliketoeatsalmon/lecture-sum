@@ -133,6 +133,15 @@ def test_build_cmd_overwrites_without_prompt():
     assert "-y" in cmd and cmd.index("-y") < cmd.index("-i")
 
 
+def test_mp4_output_flushes_fragments_every_second():
+    cmd = native_rec.build_cmd("0", "/x.m4a")
+    start = cmd.index("-movflags")
+    path_idx = cmd.index("/x.m4a")
+    opts = cmd[start:path_idx]
+    assert "-frag_duration" in opts and opts[opts.index("-frag_duration") + 1] == "1000000"
+    assert "-flush_packets" in opts and opts[opts.index("-flush_packets") + 1] == "1"
+
+
 def test_silence_warning(env):
     client, db, mp = env
     mp.setattr(native_rec, "SILENCE_S", 0)
