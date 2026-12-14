@@ -17,6 +17,7 @@ from . import paths
 WEB_DIR = Path(__file__).parent / "web"
 BUSY = ("transcribing", "summarizing", "recording")
 log = logging.getLogger("lecturesum.desktop")
+PERM_GRANT, PERM_DENY = 1, 2  # WKPermissionDecision
 
 
 def free_port() -> int:
@@ -93,6 +94,8 @@ class Api:
         return res[0] if res else None
 
     def open_in_browser(self, path: str) -> None:
+        if not isinstance(path, str) or not path.startswith("/") or path.startswith("//"):
+            raise ValueError("path must start with a single '/'")
         webbrowser.open(f"http://127.0.0.1:{self.port}{path}")
 
     def reveal(self, path: str) -> None:
@@ -109,7 +112,7 @@ def _patch_mic_permission() -> None:
         from webview.platforms import cocoa
 
         def grant(self, webView, origin, frame, mtype, handler):
-            handler(1 if str(origin.host()) == "127.0.0.1" else 0)
+            handler(PERM_GRANT if str(origin.host()) == "127.0.0.1" else PERM_DENY)
 
         sel = b"webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:"
         cocoa.BrowserView.BrowserDelegate.webView_requestMediaCapturePermissionForOrigin_initiatedByFrame_type_decisionHandler_ = \
@@ -118,65 +121,73 @@ def _patch_mic_permission() -> None:
         log.exception("mic permission patch failed")
 
 
+def _cleanup(worker, server, lock) -> None:
+    for step in (lambda: worker and worker.stop(),
+                 lambda: server and setattr(server, "should_exit", True),
+                 lambda: _port_file().unlink(missing_ok=True),
+                 lambda: release_lock(lock)):  # port file removed BEFORE lock release
+        try:
+            step()
+        except Exception:
+            log.exception("cleanup step failed")
+
+
 def run() -> int:
     lock = acquire_lock()
     if lock is None:
         return _focus_existing()
-    _setup_logging()
-    import uvicorn
-    import webview
-
-    from .db import DB
-    from .server import create_app
-    from .worker import Worker
-
-    port = free_port()
-    _port_file().write_text(str(port))
-    db = DB(paths.db_path())
-    worker = Worker(db)
-    worker.start()
-    app = create_app(db, worker, web_dir=WEB_DIR)
-    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
-    threading.Thread(target=server.run, daemon=True).start()
-
-    def cleanup():
-        worker.stop()
-        server.should_exit = True
-        release_lock(lock)
-        _port_file().unlink(missing_ok=True)
-
-    deadline = time.time() + 10
-    while time.time() < deadline and not _alive(port):
-        time.sleep(0.2)
-    else:
-        if not _alive(port):
-            print("เริ่มเซิร์ฟเวอร์ไม่สำเร็จ", file=sys.stderr)
-            cleanup()
-            return 1
-
-    api = Api(port)
-    kwargs = dict(width=1280, height=820, min_size=(900, 620), background_color="#0d0b16",
-                  js_api=api, text_select=True)
+    worker = server = None
     try:
-        window = webview.create_window("Lecture Sum", f"http://127.0.0.1:{port}/", vibrancy=True, **kwargs)
-    except TypeError:
-        window = webview.create_window("Lecture Sum", f"http://127.0.0.1:{port}/", **kwargs)
-    api.window = window
-
-    def on_closing():
         try:
-            busy = any(j.status in BUSY for j in db.list(limit=1000))
-        except Exception:
-            busy = False
-        if busy:
-            return bool(window.create_confirmation_dialog(
-                "ปิด Lecture Sum?", "มีงานกำลังทำอยู่ — งานจะกลับเข้าคิวตอนเปิดครั้งหน้า"))
-        return True
+            _setup_logging()
+        except Exception as e:
+            print(f"logging setup failed: {e}", file=sys.stderr)
+        import uvicorn
+        import webview
 
-    window.events.closing += on_closing
-    _patch_mic_permission()
-    try:
+        from .db import DB
+        from .server import create_app
+        from .worker import Worker
+
+        port = free_port()
+        _port_file().write_text(str(port))
+        db = DB(paths.db_path())
+        worker = Worker(db)
+        worker.start()
+        app = create_app(db, worker, web_dir=WEB_DIR)
+        server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+        threading.Thread(target=server.run, daemon=True).start()
+
+        deadline = time.time() + 10
+        while not _alive(port):
+            if time.time() > deadline:
+                print("เริ่มเซิร์ฟเวอร์ไม่สำเร็จ", file=sys.stderr)
+                return 1
+            time.sleep(0.2)
+
+        api = Api(port)
+        kwargs = dict(width=1280, height=820, min_size=(900, 620), background_color="#0d0b16",
+                      js_api=api, text_select=True)
+        url = f"http://127.0.0.1:{port}/"
+        try:
+            window = webview.create_window("Lecture Sum", url, vibrancy=True, **kwargs)
+        except TypeError:
+            window = webview.create_window("Lecture Sum", url, **kwargs)
+        api.window = window
+
+        def on_closing():
+            try:
+                busy = any(j.status in BUSY for j in db.list(limit=1000))
+            except Exception:
+                busy = False
+            if busy:
+                return bool(window.create_confirmation_dialog(
+                    "ปิด Lecture Sum?", "มีงานกำลังทำอยู่ — งานจะกลับเข้าคิวตอนเปิดครั้งหน้า"))
+            return True
+
+        window.events.closing += on_closing
+        _patch_mic_permission()
         webview.start(debug=os.environ.get("LECTURE_SUM_DEBUG") == "1", private_mode=False)
+        return 0
     finally:
-        cleanup()
-    return 0
+        _cleanup(worker, server, lock)
