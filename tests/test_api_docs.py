@@ -44,7 +44,7 @@ def test_import_and_serve(ctx):
     assert os.path.isfile(d["path"]) and f"documents/{cid}/" in d["path"]
     f = c.get(f"/api/documents/{d['id']}/file")
     assert f.headers["content-type"] == "application/pdf"
-    assert f.headers["content-security-policy"] == "sandbox" and f.headers["x-content-type-options"] == "nosniff"
+    assert "content-security-policy" not in f.headers and f.headers["x-content-type-options"] == "nosniff"
     assert c.get("/api/documents").json()[0]["pack_md"] is None
     assert c.get(f"/api/documents/{d['id']}").json()["id"] == d["id"]
     assert c.patch(f"/api/documents/{d['id']}", json={"title": "New"}).json()["title"] == "New"

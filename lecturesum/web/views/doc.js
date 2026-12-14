@@ -17,9 +17,11 @@ export function renderDoc(el, state) {
 
   const clamp = (n) => Math.max(1, Math.min(doc.pages || 1, Math.round(Number(n)) || 1));
   function goto(n) {
+    const prev = page;
     page = clamp(n);
     const f = $('#dv'), inp = $('#pgno');
-    if (f) f.src = `${base}/file#page=${page}`;
+    // query ด้วย เพื่อให้ WebKit นับเป็น navigation จริง (มันอาจไม่สนใจการเปลี่ยนแค่ fragment ของ PDF)
+    if (f && page !== prev) f.src = `${base}/file?p=${page}#page=${page}`;
     if (inp) inp.value = page;
   }
 

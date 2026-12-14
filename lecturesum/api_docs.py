@@ -128,8 +128,10 @@ def make_router(catalog: Catalog, worker=None) -> APIRouter:
         d = need(doc_id)
         if not d.path or not Path(d.path).is_file():
             raise HTTPException(404, "ไม่พบไฟล์")
+        # ไม่ใส่ Content-Security-Policy: sandbox — WebKit (WKWebView) ไม่ render PDF ใน sandboxed document
+        # (หน้าจะขาวว่าง) และ PDF viewer ของ WebKit ไม่รัน JavaScript ใน PDF อยู่แล้ว
         return FileResponse(d.path, media_type="application/pdf", headers={
             "Content-Disposition": 'inline; filename="doc.pdf"',
-            "Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff"})
+            "X-Content-Type-Options": "nosniff"})
 
     return r
