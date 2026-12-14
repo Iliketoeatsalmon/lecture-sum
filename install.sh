@@ -11,7 +11,11 @@ BIN="$HOME/.local/bin/lecture-sum"
 
 if [ "${1:-}" = "--uninstall" ]; then
   rm -rf "$APP_ROOT" "$APPS_DIR/Lecture Sum.app"
-  if [ -L "$BIN" ] || [ -f "$BIN" ]; then rm -f "$BIN"; fi
+  if [ -L "$BIN" ]; then
+    case "$(readlink "$BIN")" in "$APP_ROOT"/*) rm -f "$BIN" ;; esac
+  elif [ -f "$BIN" ] && grep -q "lecture_sum.py\|lecture-sum" "$BIN" 2>/dev/null; then
+    rm -f "$BIN"
+  fi
   echo "ถอนการติดตั้งแล้ว"
   echo "เก็บข้อมูลและไฟล์เสียงของคุณไว้ ไม่ได้ลบ (ข้อมูลอยู่ใน: $PREFIX)"
   exit 0
@@ -27,7 +31,7 @@ fi
 if ! command -v ffmpeg >/dev/null 2>&1; then
   if command -v brew >/dev/null 2>&1; then
     echo "กำลังติดตั้ง ffmpeg..."
-    brew install ffmpeg
+    brew install ffmpeg </dev/null
   else
     echo "ไม่พบ ffmpeg และ Homebrew — ติดตั้ง Homebrew ก่อนจาก https://brew.sh แล้วรันคำสั่งนี้ใหม่" >&2
     exit 1
@@ -46,19 +50,21 @@ fi
 mkdir -p "$PREFIX"
 if [ -d "$APP_ROOT/.git" ]; then
   echo "อัปเดตโค้ด..."
-  git -C "$APP_ROOT" pull --ff-only
+  git -C "$APP_ROOT" remote set-url origin "$REPO" </dev/null
+  git -C "$APP_ROOT" fetch --depth 1 origin "$BRANCH" </dev/null
+  git -C "$APP_ROOT" reset --hard FETCH_HEAD </dev/null
 else
   echo "ดาวน์โหลดโค้ด..."
-  git clone --depth 1 --branch "$BRANCH" "$REPO" "$APP_ROOT"
+  git clone --depth 1 --branch "$BRANCH" "$REPO" "$APP_ROOT" </dev/null
 fi
 
 # 5
 echo "ติดตั้งไลบรารี (ครั้งแรกอาจนาน)..."
-uv sync --project "$APP_ROOT" --no-dev
+uv sync --project "$APP_ROOT" --no-dev </dev/null
 
 # 6
 mkdir -p "$APPS_DIR"
-bash "$APP_ROOT/packaging/build_app.sh" "$APP_ROOT" "$APPS_DIR"
+bash "$APP_ROOT/packaging/build_app.sh" "$APP_ROOT" "$APPS_DIR" </dev/null
 
 # 7
 mkdir -p "$HOME/.local/bin"

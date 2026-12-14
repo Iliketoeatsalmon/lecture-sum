@@ -32,6 +32,8 @@ sed "s/@VERSION@/$VERSION/g" "$APP_ROOT/packaging/Info.plist.in" > "$APP/Content
 # launcher
 cat > "$APP/Contents/MacOS/LectureSum" <<LAUNCH
 #!/bin/bash
+LOGIN_PATH="\$(/bin/zsh -lc 'printf %s "\$PATH"' 2>/dev/null || true)"
+export PATH="\${LOGIN_PATH:+\$LOGIN_PATH:}/opt/homebrew/bin:/usr/local/bin:\$HOME/.local/bin:\$PATH"
 exec "$APP_ROOT/.venv/bin/lecture-sum" app
 LAUNCH
 chmod +x "$APP/Contents/MacOS/LectureSum"
