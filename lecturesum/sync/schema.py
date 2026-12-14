@@ -43,6 +43,21 @@ def _triggers() -> list[str]:
     return out
 
 
+_BACKFILL = (("course", "courses", "id"), ("document", "documents", "id"), ("job", "jobs", "id"),
+             ("ink", "ink", "doc_id || ':' || page"))
+
+
+def _backfill(db) -> None:
+    """One-time: log existing rows as upserts so a fresh device sees pre-sync data. Caller holds db.lock."""
+    c = db.conn
+    c.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+    if c.execute("SELECT 1 FROM meta WHERE key = 'sync_backfilled'").fetchone():
+        return
+    for entity, table, expr in _BACKFILL:
+        c.execute(f"INSERT INTO changes(entity, entity_id, op, at) SELECT '{entity}', {expr}, 'upsert', {_NOW} FROM {table}")
+    c.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('sync_backfilled', '1')")
+
+
 def install(db) -> None:
     """Idempotent. Call after catalog setup so courses/documents exist."""
     with db.lock:
@@ -51,6 +66,7 @@ def install(db) -> None:
         db.conn.execute("DROP TRIGGER IF EXISTS sync_pins_delete")
         for t in _triggers():
             db.conn.execute(t)
+        _backfill(db)
         db.conn.commit()
 
 

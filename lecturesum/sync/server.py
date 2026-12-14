@@ -46,7 +46,13 @@ class SyncServer:
     def start(self) -> None:
         with self._lock:
             if self._thread and self._thread.is_alive():
-                return
+                if self._server is not None:
+                    return  # already running
+                self._thread.join(5)  # stale thread from a stop() that timed out
+                if self._thread.is_alive():
+                    self._error = "เซิร์ฟเวอร์เดิมยังปิดไม่เสร็จ ลองใหม่อีกครั้ง"
+                    return
+            self._thread = None
             self._error = None
             try:
                 cert, key, self._fp = ensure_cert()
@@ -70,6 +76,9 @@ class SyncServer:
                 server.should_exit = True
                 if self._error is None:
                     self._error = f"เปิดพอร์ต {port} ไม่ได้ (อาจมีโปรแกรมอื่นใช้อยู่)"
+                self._server = None
+                if not t.is_alive():
+                    self._thread = None
                 return
             ips = [h["host"] for h in hosts_mod.discover(use_cache=False) if h["kind"] == "lan"]
             self._bonjour.register(port, self._fp, ips)
@@ -90,7 +99,9 @@ class SyncServer:
                 server.should_exit = True
             if t:
                 t.join(5)
-            self._server = self._thread = None
+            self._server = None
+            if not (t and t.is_alive()):
+                self._thread = None
 
     def status(self) -> dict:
         try:

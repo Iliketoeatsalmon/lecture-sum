@@ -78,7 +78,6 @@ def test_host_failover(env):
     st = paired(env)
     st["hosts"] = ["203.0.113.1", "127.0.0.1"]
     st["host"] = "203.0.113.1"
-    H.connect.__defaults__  # noqa: B018
     orig = H.connect
     H.connect = lambda h, *a, **k: orig(h, *a, **{**k, "timeout": 0.3}) if h != "203.0.113.1" else (_ for _ in ()).throw(OSError("down"))
     try:

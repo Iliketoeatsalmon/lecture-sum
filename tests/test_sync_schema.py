@@ -94,4 +94,39 @@ def test_install_on_old_db_with_catalog_tables(tmp_path):
     db2 = DB(p); Catalog(db2)
     schema.install(db2); schema.install(db2)
     db2.conn.execute("UPDATE courses SET name='z'")
-    assert _changes(db2) == [("course", "c1", "upsert")]
+    assert _changes(db2) == [("course", "c1", "upsert")] * 2  # backfill + trigger
+
+
+def _old_style(tmp_path):
+    db = DB(tmp_path / "old.db")
+    cat = Catalog(db)
+    c = cat.create_course("Math")
+    d = cat.create_document(course_id=c.id, title="T", filename="t.pdf", path="/x/t.pdf", pages=2, size=1, sha256="s")
+    j = db.create_job(title="a", type="lecture", course=None, lang="en", audio_path=None)
+    with db.lock:
+        db.conn.executescript(schema.TABLES)  # tables only, no triggers: pre-sync data
+        db.conn.execute("INSERT INTO ink(doc_id, page, data, updated_at) VALUES (?,?,?,?)", (d.id, 1, b"x", "2026-01-01"))
+        db.conn.commit()
+    return db, cat, c, d, j
+
+
+def test_backfill_existing_data(tmp_path):
+    from lecturesum.sync import feed
+    db, cat, c, d, j = _old_style(tmp_path)
+    assert schema.latest_seq(db) == 0
+    schema.install(db)
+    rows = _changes(db)
+    assert rows == [("course", c.id, "upsert"), ("document", d.id, "upsert"),
+                    ("job", j.id, "upsert"), ("ink", f"{d.id}:1", "upsert")]
+    items = feed.changes(db, cat, 0)
+    assert len(items["items"] if isinstance(items, dict) else items) == 4
+    schema.install(db)
+    assert len(_changes(db)) == 4
+
+
+def test_backfill_fresh_db_adds_nothing(tmp_path):
+    db, cat = _setup(tmp_path)
+    assert schema.latest_seq(db) == 0
+    c = cat.create_course("X")
+    schema.install(db)
+    assert _changes(db) == [("course", c.id, "upsert")]
