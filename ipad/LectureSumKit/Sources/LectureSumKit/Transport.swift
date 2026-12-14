@@ -106,6 +106,37 @@ public actor Transport {
         throw last
     }
 
+    /// Streams a GET to a temp file and atomically moves it to `dest` (pinned, host failover).
+    public func download(path: String, to dest: URL) async throws {
+        var last: Error = SyncError.noHost
+        for h in orderedHosts() {
+            var req = URLRequest(url: try url(h, path), timeoutInterval: 60)
+            if let t = tokens.load() { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
+            let pin = PinningDelegate(fp: endpoint.fp)
+            do {
+                let (tmp, resp) = try await session.download(for: req, delegate: pin)
+                defer { try? FileManager.default.removeItem(at: tmp) }
+                guard let http = resp as? HTTPURLResponse else { throw SyncError.noHost }
+                if http.statusCode == 401 { throw SyncError.unauthorized }
+                guard http.statusCode == 200 else { throw SyncError.http(http.statusCode, "") }
+                try FileManager.default.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+                if FileManager.default.fileExists(atPath: dest.path) {
+                    _ = try FileManager.default.replaceItemAt(dest, withItemAt: tmp)
+                } else {
+                    try FileManager.default.moveItem(at: tmp, to: dest)
+                }
+                preferred = h; endpoint.host = h
+                return
+            } catch let e as URLError {
+                if pin.takePinFailure() { throw SyncError.fingerprintMismatch }
+                if e.code == .cancelled { throw e }
+                last = e
+            }
+        }
+        if last is URLError { throw SyncError.noHost }
+        throw last
+    }
+
     public func json(_ method: String, _ path: String, _ obj: sending Any? = nil) async throws -> sending Any {
         var body: Data?
         var headers: [String: String] = [:]

@@ -192,6 +192,10 @@ public final class LocalStore: @unchecked Sendable {
         }
     }
 
+    public func deleteInk(docId: String, page: Int) throws {
+        try locked { try db.exec("DELETE FROM ink WHERE doc_id=? AND page=?", [.text(docId), .int(Int64(page))]) }
+    }
+
     /// Clears `dirty` only if the page still carries `updatedAt` (i.e. wasn't re-edited meanwhile).
     public func markInkClean(docId: String, page: Int, updatedAt: String) throws {
         try locked {
