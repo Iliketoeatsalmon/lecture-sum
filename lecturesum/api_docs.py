@@ -1,0 +1,117 @@
+"""Document (slide PDF) routes: import, list, detail, rename, delete, serve."""
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import tempfile
+from dataclasses import asdict
+from pathlib import Path
+
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse
+
+from . import paths, pdfinfo
+from .catalog import Catalog, Document
+
+MAX_BYTES = 200 * 1024 * 1024
+
+
+def _unlink(p) -> None:
+    try:
+        os.unlink(p)
+    except OSError:
+        pass
+
+
+def make_router(catalog: Catalog) -> APIRouter:
+    r = APIRouter(prefix="/api")
+
+    def dd(d: Document) -> dict:
+        c = catalog.course(d.course_id)
+        return {**asdict(d), "course_name": c.name if c else None}
+
+    def need(doc_id: str) -> Document:
+        d = catalog.document(doc_id)
+        if d is None:
+            raise HTTPException(404, "ไม่พบเอกสาร")
+        return d
+
+    def _store(tmp: str, course_id: str, title: str, filename: str, sha: str, size: int):
+        try:
+            info = pdfinfo.inspect(tmp)
+        except pdfinfo.PdfError as e:
+            raise HTTPException(422, str(e)) from None
+        dup = catalog.find_document_by_sha(course_id, sha)
+        if dup:
+            return {**dd(dup), "duplicate": True}
+        doc = catalog.create_document(course_id=course_id, title=title, filename=filename, path="",
+                                      pages=info["pages"], size=size, sha256=sha)
+        dest = paths.home() / "documents" / course_id / f"{doc.id}.pdf"
+        try:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(tmp, dest)
+            doc = catalog.update_document(doc.id, path=str(dest))
+        except Exception:
+            _unlink(dest)
+            catalog.delete_document(doc.id)
+            raise
+        return dd(doc)
+
+    @r.post("/courses/{course_id}/documents")
+    async def import_doc(course_id: str, file: UploadFile = File(...), title: str | None = Form(None)):
+        if catalog.course(course_id) is None:
+            raise HTTPException(404, "ไม่พบวิชานี้")
+        orig = file.filename or "slides.pdf"
+        name = (title or "").strip() or Path(orig).stem.strip()
+        name = (name or "slides")[:200]
+        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
+        h, size = hashlib.sha256(), 0
+        try:
+            with tmp:
+                while chunk := await file.read(1024 * 1024):
+                    size += len(chunk)
+                    if size > MAX_BYTES:
+                        return JSONResponse({"detail": "ไฟล์ใหญ่เกินไป (สูงสุด 200 MB)"}, status_code=413)
+                    h.update(chunk)
+                    await run_in_threadpool(tmp.write, chunk)
+            return await run_in_threadpool(_store, tmp.name, course_id, name, orig, h.hexdigest(), size)
+        finally:
+            _unlink(tmp.name)
+
+    @r.get("/documents")
+    def list_docs(course_id: str | None = None):
+        return [dd(d) for d in catalog.documents(course_id)]
+
+    @r.get("/documents/{doc_id}")
+    def detail(doc_id: str):
+        return dd(need(doc_id))
+
+    @r.patch("/documents/{doc_id}")
+    def patch(doc_id: str, body: dict):
+        need(doc_id)
+        t = " ".join(str(body.get("title") or "").split())
+        if not t or len(t) > 200:
+            raise HTTPException(422, "ชื่อเอกสารไม่ถูกต้อง")
+        return dd(catalog.update_document(doc_id, title=t))
+
+    @r.delete("/documents/{doc_id}")
+    def delete(doc_id: str):
+        d = need(doc_id)
+        if d.pack_status in ("queued", "working"):
+            raise HTTPException(409, "กำลังสรุปอยู่")
+        catalog.delete_document(doc_id)
+        _unlink(d.path)
+        return {"ok": True}
+
+    @r.get("/documents/{doc_id}/file")
+    def file(doc_id: str):
+        d = need(doc_id)
+        if not d.path or not Path(d.path).is_file():
+            raise HTTPException(404, "ไม่พบไฟล์")
+        return FileResponse(d.path, media_type="application/pdf", headers={
+            "Content-Disposition": 'inline; filename="doc.pdf"',
+            "Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff"})
+
+    return r

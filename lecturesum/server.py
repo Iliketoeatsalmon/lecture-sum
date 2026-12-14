@@ -16,6 +16,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import config, events, fs_guard, health, native_rec, recording, storage
 from .api_courses import make_router as courses_router
+from .api_docs import make_router as docs_router
 from .api_jobs import make_router
 from .catalog import Catalog
 from .db import DB
@@ -159,6 +160,7 @@ def create_app(db: DB, worker: Worker, *, web_dir: Path | None = None) -> FastAP
     app.include_router(make_router(db, worker, catalog))
     app.include_router(_system_router(db, worker))  # before courses router: /courses/suggest
     app.include_router(courses_router(db, catalog))
+    app.include_router(docs_router(catalog))
     rec = recording.router(db, worker, catalog=catalog)
     app.include_router(rec)
     app.include_router(native_rec.router(db, worker, rec.finalize, catalog))

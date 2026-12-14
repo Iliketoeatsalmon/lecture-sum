@@ -1,0 +1,79 @@
+import io
+import os
+
+import pytest
+from fastapi.testclient import TestClient
+from pypdf import PdfWriter
+
+from lecturesum import api_docs, config
+from lecturesum.catalog import Catalog
+from lecturesum.db import DB
+from lecturesum.server import create_app
+from lecturesum.worker import Worker
+
+
+def pdf_bytes(n=3):
+    w = PdfWriter()
+    for _ in range(n):
+        w.add_blank_page(72, 72)
+    b = io.BytesIO()
+    w.write(b)
+    return b.getvalue()
+
+
+@pytest.fixture
+def ctx(tmp_path, monkeypatch):
+    monkeypatch.setenv("LECTURE_SUM_HOME", str(tmp_path / "home"))
+    config.save({"audio_dir": str(tmp_path / "audio")})
+    db = DB(tmp_path / "t.db")
+    c = TestClient(create_app(db, Worker(db, backend=None)), base_url="http://127.0.0.1")
+    cid = c.post("/api/courses", json={"name": "EE"}).json()["id"]
+    return c, cid, db
+
+
+def up(c, cid, data=None, name="My Slides.pdf", **form):
+    return c.post(f"/api/courses/{cid}/documents", files={"file": (name, data or pdf_bytes(), "application/pdf")}, data=form)
+
+
+def test_import_and_serve(ctx):
+    c, cid, _ = ctx
+    r = up(c, cid)
+    assert r.status_code == 200
+    d = r.json()
+    assert d["pages"] == 3 and d["title"] == "My Slides" and d["course_name"] == "EE"
+    assert os.path.isfile(d["path"]) and f"documents/{cid}/" in d["path"]
+    f = c.get(f"/api/documents/{d['id']}/file")
+    assert f.headers["content-type"] == "application/pdf"
+    assert f.headers["content-security-policy"] == "sandbox" and f.headers["x-content-type-options"] == "nosniff"
+    assert c.get("/api/documents").json()[0]["pack_md"] is None
+    assert c.get(f"/api/documents/{d['id']}").json()["id"] == d["id"]
+    assert c.patch(f"/api/documents/{d['id']}", json={"title": "New"}).json()["title"] == "New"
+
+
+def test_errors_and_duplicate(ctx):
+    c, cid, _ = ctx
+    assert up(c, cid, b"hello not a pdf").status_code == 422
+    assert up(c, "nope").status_code == 404
+    first = up(c, cid).json()
+    second = up(c, cid)
+    assert second.json()["duplicate"] is True and second.json()["id"] == first["id"]
+    assert len(c.get(f"/api/documents?course_id={cid}").json()) == 1
+
+
+def test_too_large(ctx, monkeypatch):
+    c, cid, _ = ctx
+    monkeypatch.setattr(api_docs, "MAX_BYTES", 100)
+    r = up(c, cid)
+    assert r.status_code == 413 and "200 MB" in r.json()["detail"]
+    assert c.get("/api/documents").json() == []
+
+
+def test_delete(ctx):
+    c, cid, db = ctx
+    d = up(c, cid).json()
+    cat = Catalog(db)
+    cat.update_document(d["id"], pack_status="queued")
+    assert c.delete(f"/api/documents/{d['id']}").status_code == 409
+    cat.update_document(d["id"], pack_status="done")
+    assert c.delete(f"/api/documents/{d['id']}").status_code == 200
+    assert not os.path.exists(d["path"]) and c.get(f"/api/documents/{d['id']}").status_code == 404
