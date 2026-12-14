@@ -13,6 +13,8 @@ public final class LocalStore: @unchecked Sendable {
     public init(url: URL) throws {
         db = try SQLiteDB(path: url.path)
         try db.exec("PRAGMA journal_mode=WAL")
+        try db.exec("PRAGMA busy_timeout=5000")
+        try db.exec("PRAGMA synchronous=NORMAL")
         try db.exec("PRAGMA foreign_keys=OFF")
         try migrate()
     }
@@ -76,9 +78,12 @@ public final class LocalStore: @unchecked Sendable {
         try locked { try db.query("SELECT \(Self.courseCols) FROM courses WHERE id=?", [.text(id)], Self.course).first }
     }
 
+    /// Upsert keeps cached heavy fields when the incoming value is nil. `pending` means "created locally,
+    /// not yet confirmed by the server" (no offline edits of existing rows in v1), so an upsert writes the
+    /// caller's value; server-sourced rows carry pending=false and thereby clear it.
     public func upsert(_ c: Course) throws {
         try locked {
-            try db.exec("INSERT OR REPLACE INTO courses(\(Self.courseCols)) VALUES(?,?,?,?,?,?,?)",
+            try db.exec("INSERT INTO courses(\(Self.courseCols)) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, color=excluded.color, archived=excluded.archived, created_at=excluded.created_at, updated_at=excluded.updated_at, pending=excluded.pending",
                         [.text(c.id), .text(c.name), SQLValue(c.color), SQLValue(c.archived),
                          SQLValue(c.createdAt), SQLValue(c.updatedAt), SQLValue(c.pending)])
         }
@@ -101,9 +106,12 @@ public final class LocalStore: @unchecked Sendable {
         try locked { try db.query("SELECT \(Self.docCols) FROM documents WHERE id=?", [.text(id)], Self.doc).first }
     }
 
+    /// Upsert keeps cached heavy fields when the incoming value is nil. `pending` means "created locally,
+    /// not yet confirmed by the server" (no offline edits of existing rows in v1), so an upsert writes the
+    /// caller's value; server-sourced rows carry pending=false and thereby clear it.
     public func upsert(_ d: Document) throws {
         try locked {
-            try db.exec("INSERT OR REPLACE INTO documents(\(Self.docCols)) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            try db.exec("INSERT INTO documents(\(Self.docCols)) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET course_id=excluded.course_id, title=excluded.title, filename=excluded.filename, pages=excluded.pages, size=excluded.size, pack_status=excluded.pack_status, pack_md=COALESCE(excluded.pack_md, documents.pack_md), updated_at=excluded.updated_at, pending=excluded.pending",
                         [.text(d.id), .text(d.courseId), .text(d.title), .text(d.filename), .int(Int64(d.pages)),
                          SQLValue(d.size), .text(d.packStatus), SQLValue(d.packMd), SQLValue(d.updatedAt), SQLValue(d.pending)])
         }
@@ -121,12 +129,14 @@ public final class LocalStore: @unchecked Sendable {
     // MARK: Jobs
     private static let jobCols = "id, course_id, title, type, status, progress, lang, duration_sec, created_at, updated_at, segment_count, summary_md, pins, pending"
     private static func job(_ r: SQLiteDB.Row) -> Job {
+        // try?: a corrupt pins column degrades to no pins instead of failing the read.
         let pins = (r.text(12)?.data(using: .utf8)).flatMap { try? JSONDecoder().decode([Pin].self, from: $0) } ?? []
         return Job(id: r.str(0), courseId: r.text(1), title: r.str(2), type: r.str(3), status: r.str(4),
                    progress: r.double(5), lang: r.text(6), durationSec: r.optDouble(7), createdAt: r.text(8),
                    updatedAt: r.text(9), segmentCount: r.int(10), summaryMd: r.text(11), pins: pins, pending: r.bool(13))
     }
 
+    /// Ordering by created_at relies on the server's uniform ISO-8601 format.
     /// `courseId == nil` returns all jobs, newest first.
     public func jobs(courseId: String? = nil) throws -> [Job] {
         try locked {
@@ -141,10 +151,14 @@ public final class LocalStore: @unchecked Sendable {
         try locked { try db.query("SELECT \(Self.jobCols) FROM jobs WHERE id=?", [.text(id)], Self.job).first }
     }
 
+    /// Upsert keeps cached heavy fields when the incoming value is nil. `pending` means "created locally,
+    /// not yet confirmed by the server" (no offline edits of existing rows in v1), so an upsert writes the
+    /// caller's value; server-sourced rows carry pending=false and thereby clear it.
     public func upsert(_ j: Job) throws {
+        // try?: [Pin] always encodes; fall back to an empty list rather than failing the whole upsert.
         let pins = String(data: (try? JSONEncoder().encode(j.pins)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
         try locked {
-            try db.exec("INSERT OR REPLACE INTO jobs(\(Self.jobCols)) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            try db.exec("INSERT INTO jobs(\(Self.jobCols)) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET course_id=excluded.course_id, title=excluded.title, type=excluded.type, status=excluded.status, progress=excluded.progress, lang=excluded.lang, duration_sec=excluded.duration_sec, created_at=excluded.created_at, updated_at=excluded.updated_at, segment_count=excluded.segment_count, summary_md=COALESCE(excluded.summary_md, jobs.summary_md), pins=excluded.pins, pending=excluded.pending",
                         [.text(j.id), SQLValue(j.courseId), .text(j.title), .text(j.type), .text(j.status), .double(j.progress),
                          SQLValue(j.lang), j.durationSec.map { .double($0) } ?? .null, SQLValue(j.createdAt), SQLValue(j.updatedAt),
                          .int(Int64(j.segmentCount)), SQLValue(j.summaryMd), .text(pins), SQLValue(j.pending)])
@@ -199,20 +213,36 @@ public final class LocalStore: @unchecked Sendable {
     }
 
     // MARK: Remap (temp client id -> server id), one transaction each
+    /// If `new` already exists (server returned an existing id, or a pull inserted it) the server row wins:
+    /// the temp row is dropped and children are repointed.
     public func remapCourse(from old: String, to new: String) throws {
         try locked {
             try tx {
-                try db.exec("UPDATE courses SET id=? WHERE id=?", [.text(new), .text(old)])
+                if try db.query("SELECT 1 FROM courses WHERE id=?", [.text(new)], { $0.int(0) }).isEmpty {
+                    try db.exec("UPDATE courses SET id=? WHERE id=?", [.text(new), .text(old)])
+                } else {
+                    try db.exec("DELETE FROM courses WHERE id=?", [.text(old)])
+                }
                 try db.exec("UPDATE documents SET course_id=? WHERE course_id=?", [.text(new), .text(old)])
                 try db.exec("UPDATE jobs SET course_id=? WHERE course_id=?", [.text(new), .text(old)])
             }
         }
     }
 
+    /// Collision: the temp document row is dropped; per ink page a dirty local page replaces the existing
+    /// (new,page), otherwise the existing one is kept and the local page dropped.
     public func remapDocument(from old: String, to new: String) throws {
         try locked {
             try tx {
-                try db.exec("UPDATE documents SET id=? WHERE id=?", [.text(new), .text(old)])
+                if try db.query("SELECT 1 FROM documents WHERE id=?", [.text(new)], { $0.int(0) }).isEmpty {
+                    try db.exec("UPDATE documents SET id=? WHERE id=?", [.text(new), .text(old)])
+                } else {
+                    try db.exec("DELETE FROM documents WHERE id=?", [.text(old)])
+                }
+                try db.exec("DELETE FROM ink WHERE doc_id=? AND page IN (SELECT page FROM ink WHERE doc_id=?) AND EXISTS (SELECT 1 FROM ink o WHERE o.doc_id=? AND o.page=ink.page AND o.dirty=1)",
+                            [.text(new), .text(old), .text(old)])
+                try db.exec("DELETE FROM ink WHERE doc_id=? AND page IN (SELECT page FROM ink WHERE doc_id=?)",
+                            [.text(old), .text(new)])
                 try db.exec("UPDATE ink SET doc_id=? WHERE doc_id=?", [.text(new), .text(old)])
             }
         }

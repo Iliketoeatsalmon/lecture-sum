@@ -90,6 +90,55 @@ final class LocalStoreTests: XCTestCase {
         XCTAssertEqual(try s.allIds(entity: .course).count, 50)
     }
 
+    func testEmptyInkBlob() throws {
+        let s = try LocalStore(url: url)
+        try s.putInk(InkPage(docId: "d", page: 0, data: Data(), updatedAt: "u"))
+        XCTAssertEqual(try s.ink(docId: "d", page: 0)?.data, Data())
+    }
+
+    func testRemapCourseCollision() throws {
+        let s = try LocalStore(url: url)
+        try s.upsert(Course(id: "real", name: "Server"))
+        try s.upsert(Course(id: "tmp", name: "Local", pending: true))
+        try s.upsert(Document(id: "d", courseId: "tmp", title: "D", filename: "d.pdf"))
+        try s.upsert(Job(id: "j", courseId: "tmp", title: "J"))
+        try s.remapCourse(from: "tmp", to: "real")
+        XCTAssertNil(try s.course(id: "tmp"))
+        XCTAssertEqual(try s.course(id: "real")?.name, "Server")
+        XCTAssertEqual(try s.document(id: "d")?.courseId, "real")
+        XCTAssertEqual(try s.job(id: "j")?.courseId, "real")
+    }
+
+    func testRemapDocumentCollision() throws {
+        let s = try LocalStore(url: url)
+        try s.upsert(Document(id: "real", courseId: "c", title: "S", filename: "s.pdf"))
+        try s.upsert(Document(id: "tmp", courseId: "c", title: "L", filename: "l.pdf", pending: true))
+        try s.putInk(InkPage(docId: "real", page: 0, data: Data([1]), updatedAt: "s0"))
+        try s.putInk(InkPage(docId: "real", page: 1, data: Data([2]), updatedAt: "s1"))
+        try s.putInk(InkPage(docId: "tmp", page: 0, data: Data([7]), updatedAt: "l0", dirty: true))
+        try s.putInk(InkPage(docId: "tmp", page: 1, data: Data([8]), updatedAt: "l1", dirty: false))
+        try s.putInk(InkPage(docId: "tmp", page: 2, data: Data([9]), updatedAt: "l2", dirty: true))
+        try s.remapDocument(from: "tmp", to: "real")
+        XCTAssertNil(try s.document(id: "tmp"))
+        XCTAssertEqual(try s.document(id: "real")?.title, "S")
+        XCTAssertEqual(try s.ink(docId: "real", page: 0)?.data, Data([7]))
+        XCTAssertEqual(try s.ink(docId: "real", page: 1)?.data, Data([2]))
+        XCTAssertEqual(try s.ink(docId: "real", page: 2)?.data, Data([9]))
+        XCTAssertEqual(try s.inkPages(docId: "tmp").count, 0)
+    }
+
+    func testUpsertPreservesHeavyFieldsAndClearsPending() throws {
+        let s = try LocalStore(url: url)
+        try s.upsert(Document(id: "d", courseId: "c", title: "T", filename: "f", packMd: "PACK", pending: true))
+        try s.upsert(Document(id: "d", courseId: "c", title: "T2", filename: "f"))
+        let d = try XCTUnwrap(try s.document(id: "d"))
+        XCTAssertEqual(d.packMd, "PACK"); XCTAssertEqual(d.title, "T2"); XCTAssertFalse(d.pending)
+        try s.upsert(Job(id: "j", title: "J", summaryMd: "SUM", pending: true))
+        try s.upsert(Job(id: "j", title: "J", status: "done"))
+        let j = try XCTUnwrap(try s.job(id: "j"))
+        XCTAssertEqual(j.summaryMd, "SUM"); XCTAssertEqual(j.status, "done"); XCTAssertFalse(j.pending)
+    }
+
     // Payloads shaped like lecturesum/sync/feed.py output (after scrub; extra keys must be ignored).
     func testDecodeServerPayloads() throws {
         let dec = JSONDecoder()

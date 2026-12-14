@@ -54,7 +54,9 @@ final class SQLiteDB {
             case .double(let v): rc = sqlite3_bind_double(st, idx, v)
             case .text(let v): rc = sqlite3_bind_text(st, idx, v, -1, SQLITE_TRANSIENT_)
             case .blob(let v):
-                rc = v.withUnsafeBytes { sqlite3_bind_blob(st, idx, $0.baseAddress, Int32(v.count), SQLITE_TRANSIENT_) }
+                // Empty Data has a nil baseAddress, which would bind as NULL; use a zero-length blob.
+                rc = v.isEmpty ? sqlite3_bind_zeroblob(st, idx, 0)
+                    : v.withUnsafeBytes { sqlite3_bind_blob(st, idx, $0.baseAddress, Int32(v.count), SQLITE_TRANSIENT_) }
             }
             guard rc == SQLITE_OK else { throw err() }
         }
