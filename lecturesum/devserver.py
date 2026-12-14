@@ -1,0 +1,28 @@
+"""Dev server: real DB under LECTURE_SUM_HOME, worker started, web UI mounted."""
+import argparse
+from pathlib import Path
+
+import uvicorn
+
+from . import paths
+from .db import DB
+from .server import create_app
+from .worker import Worker
+
+WEB_DIR = Path(__file__).parent / "web"
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8765)
+    args = ap.parse_args()
+    db = DB(paths.db_path())
+    worker = Worker(db)
+    worker.start()
+    app = create_app(db, worker, web_dir=WEB_DIR)
+    print(f"Lecture Sum dev server: http://127.0.0.1:{args.port}/")
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+
+
+if __name__ == "__main__":
+    main()
