@@ -23,11 +23,16 @@ def process_pack(worker, doc: Document) -> None:
         upd(pack_status="working", pack_error=None)
         course = cat.course(doc.course_id)
         cname = course.name if course else ""
+        if doc.pages <= 0 or doc.pages > studypack.MAX_PAGES:
+            msg = "ไฟล์ยาวเกินไป — แยกเป็นบทก่อน" if doc.pages > 0 else "PDF ไม่มีหน้า"
+            upd(pack_status="error", pack_error=msg)
+            return
         run = worker._run_pack or studypack.run
         try:
             md = run(pdf_path=doc.path, pages=doc.pages, title=doc.title, course=cname, model=cfg["claude_model"])
         except core.SummaryError as e:
-            health.invalidate_claude()
+            if not isinstance(e, studypack.PackInputError):
+                health.invalidate_claude()
             upd(pack_status="error", pack_error=str(e))
             return
         cur = upd(pack_md=md, pack_model=cfg["claude_model"],

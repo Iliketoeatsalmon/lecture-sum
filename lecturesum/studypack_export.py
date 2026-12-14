@@ -9,7 +9,8 @@ from pathlib import Path
 from . import core, fs_guard
 
 _PAGE = re.compile(r"\[p\.(\d+)(?:[–-](\d+))?\]")
-_DETAILS = re.compile(r"<details>\s*<summary>(.*?)</summary>(.*?)</details>", re.S)
+_DETAILS = re.compile(r"<details[^>]*>\s*<summary[^>]*>(.*?)</summary>(.*?)</details>", re.S)
+_CODE = re.compile(r"(```.*?```|`[^`\n]*`)", re.S)
 
 
 def _callout(m: re.Match) -> str:
@@ -21,17 +22,30 @@ def _callout(m: re.Match) -> str:
 
 def to_obsidian_md(pack_md: str, *, pdf_name: str) -> str:
     text = _DETAILS.sub(_callout, pack_md)
-    return _PAGE.sub(lambda m: f"[[{pdf_name}#page={m.group(1)}|{m.group(0)[1:-1]}]]", text)
+    link = lambda m: f"[[{pdf_name}#page={m.group(1)}|{m.group(0)[1:-1]}]]"
+    parts = _CODE.split(text)  # odd indexes are code spans/fences: leave untouched
+    return "".join(x if i % 2 else _PAGE.sub(link, x) for i, x in enumerate(parts))
 
 
 def _sha(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def _guard(fn, vault):
-    ok, res = fs_guard.run(fn, timeout=30, key=("vault_write", str(vault)))
-    if not ok:
+def _guard(fn, vault, doc_id, timeout=30):
+    box = {}
+
+    def call():
+        try:
+            return fn()
+        except BaseException as e:  # real errors must not look like a permission wait
+            box["err"] = e
+            return None
+
+    ok, res, pending = fs_guard.timed_out(call, timeout=timeout, key=("vault_write", str(vault), doc_id))
+    if pending or not ok:
         raise core.SummaryError("รออนุญาตให้เข้าถึงโฟลเดอร์ Obsidian")
+    if "err" in box:
+        raise box["err"]
     return res
 
 
@@ -65,4 +79,4 @@ def _export(doc, course_name, pack_md, vault, folders, date) -> str:
 
 
 def export(doc, course_name, pack_md, *, vault, folders, date) -> str:
-    return _guard(lambda: _export(doc, course_name, pack_md, vault, folders, date), vault)
+    return _guard(lambda: _export(doc, course_name, pack_md, vault, folders, date), vault, doc.id)

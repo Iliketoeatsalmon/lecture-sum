@@ -26,6 +26,8 @@ class Worker:
         self._write_notes = write_notes
         self.poll = poll
         self._wake = threading.Event()
+        self._pack_wake = threading.Event()
+        self._pack_thread: threading.Thread | None = None
         self._stop = False
         self._thread: threading.Thread | None = None
 
@@ -37,13 +39,17 @@ class Worker:
         self._stop = False
         self._thread = threading.Thread(target=self._loop, daemon=True, name="lecturesum-worker")
         self._thread.start()
+        self._pack_thread = threading.Thread(target=self._pack_loop, daemon=True, name="lecturesum-packs")
+        self._pack_thread.start()
 
     def stop(self) -> None:
         self._stop = True
         self._wake.set()
+        self._pack_wake.set()
 
     def wake(self) -> None:
         self._wake.set()
+        self._pack_wake.set()
 
     def _loop(self) -> None:
         while not self._stop:
@@ -55,6 +61,11 @@ class Worker:
             if job is not None:
                 self.process(job)
                 continue
+            self._wake.wait(self.poll)
+            self._wake.clear()
+
+    def _pack_loop(self) -> None:
+        while not self._stop:
             try:
                 pack = self.catalog.next_pack()
             except Exception:
@@ -63,8 +74,8 @@ class Worker:
             if pack is not None:
                 process_pack(self, pack)
                 continue
-            self._wake.wait(self.poll)
-            self._wake.clear()
+            self._pack_wake.wait(self.poll)
+            self._pack_wake.clear()
 
     def retry(self, job_id: str) -> None:
         prev = self.db.get(job_id)
