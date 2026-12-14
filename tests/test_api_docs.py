@@ -100,10 +100,42 @@ def test_sweep_orphans(ctx):
     cat = Catalog(db)
     kw = dict(course_id=cid, title="t", filename="f", pages=1, size=1)
     cat.create_document(path="", sha256="a", **kw)
-    keep = cat.create_document(path="", sha256="b", **kw)
+    keep = cat.create_document(path="/x/y.pdf", sha256="b", **kw)
     cat.update_document(keep.id, pack_status="done")
     part = paths.home() / "documents" / cid / "z.pdf.part"
     part.parent.mkdir(parents=True, exist_ok=True)
     part.write_bytes(b"x")
     cat.sweep_orphans(paths.home() / "documents")
     assert [d.id for d in cat.documents()] == [keep.id] and not part.exists()
+
+
+def test_sweep_keeps_rows_with_path_and_cleans_old_pdfs(ctx):
+    import time
+    from lecturesum import paths
+    c, cid, db = ctx
+    cat = Catalog(db)
+    kw = dict(course_id=cid, title="t", filename="f", pages=1, size=1)
+    keep = cat.create_document(path="/nonexistent/x.pdf", sha256="a", **kw)
+    cat.create_document(path="", sha256="b", **kw)
+    d = paths.home() / "documents" / cid
+    d.mkdir(parents=True, exist_ok=True)
+    old, fresh = d / "old.pdf", d / "fresh.pdf"
+    old.write_bytes(b"x"); fresh.write_bytes(b"x")
+    t = time.time() - 3600
+    os.utime(old, (t, t))
+    cat.sweep_orphans(paths.home() / "documents")
+    assert [x.id for x in cat.documents()] == [keep.id]
+    assert not old.exists() and fresh.exists()
+
+
+def test_pack_endpoint_409_while_working(ctx):
+    c, cid, _ = ctx
+    did = up(c, cid).json()["id"]
+    r = c.post(f"/api/documents/{did}/pack")
+    assert r.status_code == 200 and r.json()["pack_status"] in ("queued", "working", "error", "done")
+    cat = c.app.router  # noqa: F841
+    from lecturesum.catalog import Catalog
+    ctx[2].conn.execute("UPDATE documents SET pack_status='working' WHERE id=?", (did,))
+    ctx[2].conn.commit()
+    assert c.post(f"/api/documents/{did}/pack").status_code == 409
+    assert c.post("/api/documents/nope/pack").status_code == 404

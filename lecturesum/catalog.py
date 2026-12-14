@@ -246,20 +246,30 @@ class Catalog:
             self._conn.commit()
 
     def sweep_orphans(self, docs_dir) -> None:
-        """Drop never-packed rows with a missing file, and stray *.part files."""
-        import os
+        """Drop rows that never got a file (empty path); remove stray *.part and old unreferenced PDFs."""
+        import time
         from pathlib import Path
         with self._lock:
-            rows = self._conn.execute("SELECT id, path FROM documents WHERE pack_status = 'none'").fetchall()
-            for r in rows:
-                if not r["path"] or not os.path.isfile(r["path"]):
-                    self._conn.execute("DELETE FROM documents WHERE id = ?", (r["id"],))
+            self._conn.execute("DELETE FROM documents WHERE path IS NULL OR path = ''")
             self._conn.commit()
-        for p in Path(docs_dir).glob("**/*.part"):
-            try:
-                p.unlink()
-            except OSError:
-                pass
+            known = {r["id"] for r in self._conn.execute("SELECT id FROM documents")}
+        try:
+            root = Path(docs_dir)
+            if not root.is_dir():
+                return
+            for p in list(root.glob("**/*.part")):
+                try:
+                    p.unlink()
+                except OSError:
+                    pass
+            for p in list(root.glob("*/*.pdf")):
+                try:
+                    if p.stem not in known and time.time() - p.stat().st_mtime > 600:
+                        p.unlink()
+                except OSError:
+                    pass
+        except OSError:
+            pass
 
     def next_pack(self) -> Document | None:
         with self._lock:
