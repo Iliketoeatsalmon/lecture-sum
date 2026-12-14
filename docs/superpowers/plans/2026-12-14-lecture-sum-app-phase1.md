@@ -60,7 +60,7 @@
 
 **Files:**
 - Modify: `lecture_sum.py` (remove `DEFAULT_VAULT`; vault from `--vault` → env `LECTURE_SUM_VAULT` → `settings.json` `vault_path`)
-- Modify: `README.md`, `tests/test_lecture_sum.py` (replace `01416315 …` with `CS101 Circuits`, `CS101`)
+- Modify: `README.md`, `tests/test_lecture_sum.py` (replace `<real course code> …` with `CS101 Circuits`, `CS101`)
 - Modify: `lecture_sum.py` `resolve_output_dir` to take folder names from settings `folders` with defaults `{"lecture": "Lectures", "meeting": "Meetings", "memo": "Voice Memos"}`
 
 **Interfaces:**
@@ -68,7 +68,7 @@
 
 - [ ] **Step 1: Update tests first**
 
-In `tests/test_lecture_sum.py` replace every `01416315 Power Electronics` → `CS101 Circuits`, `01416315 Power` → `CS101 Circuits`, `"01416315"` → `"CS101"`, and the tag assertion to `tags: [lecture, lecture-sum, CS101]`. Change every `"04 - Resources"` path in tests to `"Lectures"`, `"01 - Projects" / "Meetings"` → `"Meetings"`, `"02 - Ideas"` → `"Voice Memos"`. Add:
+In `tests/test_lecture_sum.py` replace every `<real course> Power Electronics` → `CS101 Circuits`, `<real course> Power` → `CS101 Circuits`, `"<real course code>"` → `"CS101"`, and the tag assertion to `tags: [lecture, lecture-sum, CS101]`. Change every `"04 - Resources"` path in tests to `"Lectures"`, `"01 - Projects" / "Meetings"` → `"Meetings"`, `"02 - Ideas"` → `"Voice Memos"`. Add:
 
 ```python
 def test_vault_from_settings_file(tmp_path, monkeypatch):
@@ -782,6 +782,6 @@ def test_icon_png(tmp_path):
 ### Task 13: End-to-end verification + PR (reviewer)
 
 - [ ] Full `uv run pytest -q`.
-- [ ] Install from the feature branch via `LECTURE_SUM_REPO=file://…` into the real location, open app from `~/Applications`, onboarding with owner's vault (PARA preset) and audio dir; import `~/Downloads/Elec1.m4a` (course from suggest) → done; open job: click timestamps, transcript sync, speed; record 30 s with a pin; simulate SSD missing (set audio dir to `/Volumes/<missing>` and check notices); toggle themes; screenshots light/dark → `docs/design/screenshot.png`.
+- [ ] Install from the feature branch via `LECTURE_SUM_REPO=file://…` into the real location, open app from `~/Applications`, onboarding with owner's vault (PARA preset) and audio dir; import a real 52-minute lecture recording (course from suggest) → done; open job: click timestamps, transcript sync, speed; record 30 s with a pin; simulate SSD missing (set audio dir to `/Volumes/<missing>` and check notices); toggle themes; screenshots light/dark → `docs/design/screenshot.png`.
 - [ ] `git fetch`, push `feat/app-phase1`, open PR to `main` with summary, test output, manual test steps, screenshot.
 - [ ] Give the owner step-by-step click paths to try.

@@ -183,7 +183,7 @@ curl -fsSL https://raw.githubusercontent.com/Iliketoeatsalmon/lecture-sum/main/i
 ## 10. การทดสอบ
 
 - **pytest** (ไม่มี network/โมเดลจริง): core เดิม 14 เทสต์ต้องผ่านต่อ, db, worker (mock transcribe/claude), storage (ไดเรกทอรีหายไป = SSD ไม่เสียบ), API ด้วย FastAPI TestClient (นำเข้า, chunk ซ้ำ/ข้ามลำดับ, retry, Range ของ audio)
-- **ทดสอบจริงโดยผู้ตรวจ (ผม):** รัน install.sh บนเครื่องนี้ (ติดตั้งไปที่ path ทดสอบ), เปิดแอป, นำเข้า `Elec1.m4a` จนได้สรุป, อัด 30 วินาที, กดเวลาแล้วเล่น, ถอด/จำลอง SSD หาย, สลับธีม + จับภาพหน้าจอเทียบ mockup
+- **ทดสอบจริงโดยผู้ตรวจ (ผม):** รัน install.sh บนเครื่องนี้ (ติดตั้งไปที่ path ทดสอบ), เปิดแอป, นำเข้า `a real lecture recording` จนได้สรุป, อัด 30 วินาที, กดเวลาแล้วเล่น, ถอด/จำลอง SSD หาย, สลับธีม + จับภาพหน้าจอเทียบ mockup
 - **ผู้ใช้ลองเอง:** ส่งเส้นทางกดทีละขั้น
 
 ## 11. Git / Repo
