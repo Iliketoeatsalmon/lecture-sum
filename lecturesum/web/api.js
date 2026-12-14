@@ -62,10 +62,13 @@ export function upload(path, form, onProgress) {
 
 // Raw chunk POST for the recorder. Never throws: {status, data} (status 0 = network error).
 export async function postRaw(path, blob) {
-  let res;
-  try { res = await fetch(path, { method: 'POST', body: blob, headers: { 'Content-Type': 'application/octet-stream' } }); }
-  catch (e) { return { status: 0, data: null }; }
-  let data = null;
-  try { data = await res.json(); } catch (e) { /* ignore */ }
-  return { status: res.status, data };
+  const ac = new AbortController();
+  const to = setTimeout(() => ac.abort(), 30000);
+  try {
+    const res = await fetch(path, { method: 'POST', body: blob, signal: ac.signal, headers: { 'Content-Type': 'application/octet-stream' } });
+    let data = null;
+    try { data = await res.json(); } catch (e) { /* ignore */ }
+    return { status: res.status, data };
+  } catch (e) { return { status: 0, data: null }; } // network error or 30 s timeout: caller retries
+  finally { clearTimeout(to); }
 }

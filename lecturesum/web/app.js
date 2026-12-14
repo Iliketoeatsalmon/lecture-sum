@@ -6,7 +6,7 @@ import { renderRecord } from './views/record.js';
 import { renderSettings } from './views/settings.js';
 import { renderWelcome } from './views/welcome.js';
 import { renderHistory } from './views/history.js';
-import { toggleRecording, pinNow, isRecording } from './rec-ui.js';
+import { toggleRecording, pinNow, isRecording, formOpen, mountRecPill } from './rec-ui.js';
 
 export const state = { status: null, settings: null, jobs: [], suggest: [] };
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -162,9 +162,12 @@ window.addEventListener('drop', (e) => e.preventDefault());
 window.addEventListener('keydown', (e) => {
   if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
   const el = document.activeElement;
-  if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
   const k = e.key.toLowerCase();
-  if (k === 'r') { e.preventDefault(); toggleRecording(); }
+  // ⌘R from inside the record form submits it; elsewhere typing fields are left alone.
+  if (k === 'r' && el && el.closest && el.closest('.rform')) { e.preventDefault(); toggleRecording(); return; }
+  if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
+  // In a normal browser tab keep reload unless a recording/form is active.
+  if (k === 'r' && (window.pywebview || isRecording() || formOpen())) { e.preventDefault(); toggleRecording(); }
   else if (k === 'b' && isRecording()) { e.preventDefault(); pinNow(); }
 });
 
@@ -178,4 +181,5 @@ async function boot() {
   if ((state.settings || state.status) && !ob && !location.hash.startsWith('#/welcome')) { location.hash = '#/welcome'; return; }
   if (current && current.update) current.update(state); else renderMain();
 }
+mountRecPill($('recpill'));
 boot();

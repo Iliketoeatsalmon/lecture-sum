@@ -17,3 +17,9 @@
 .rform input:focus,.rform select:focus{border-color:var(--acc1)}
 .rform .acts{display:flex;gap:8px;justify-content:flex-end}
 .recc{align-items:stretch}.recc>*{align-self:center}.recc>.rform{align-self:stretch}
+#recpill{position:fixed;top:12px;right:18px;z-index:45;display:flex;align-items:center;gap:8px;background:var(--glass);backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px);border:1px solid var(--red);border-radius:999px;padding:5px 8px 5px 12px;font-size:13px;cursor:pointer}
+#recpill[hidden]{display:none}
+#recpill .dot{width:9px;height:9px;border-radius:50%;background:var(--red);animation:blink 1.2s ease-in-out infinite}
+#recpill .t{font:600 13px ui-monospace,monospace}
+#recpill button{all:unset;cursor:pointer;padding:3px 9px;border-radius:999px;background:var(--glass2)}
+@keyframes blink{50%{opacity:.3}}

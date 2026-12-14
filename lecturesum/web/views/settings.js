@@ -59,7 +59,11 @@ export function renderSettings(el) {
     $('#st-ver').textContent = st.version || '–';
   }
   async function poll() {
-    try { st = await api.get('/api/status'); } catch (e) { return; }
+    let r = null;
+    try { r = await api.get('/api/status'); } catch (e) { /* retry below */ }
+    if (dead) return;
+    if (!r) { timer = setTimeout(poll, 6000); return; }
+    st = r;
     paintDynamic();
     const busy = (st.claude && st.claude.state === 'checking') || (st.model && st.model.downloading) || (st.move && st.move.running);
     timer = setTimeout(poll, busy ? 1500 : 6000);

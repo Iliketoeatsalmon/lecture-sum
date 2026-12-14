@@ -16,7 +16,7 @@ const recorder = createRecorder({
     R.backlog = info.backlog || 0; R.warn = !!info.warn; R.retrying = !!info.retrying;
     if (st === 'recording') R.phase = 'recording';
     else if (st === 'stopping') R.phase = 'stopping';
-    else if (st === 'error') { R.phase = 'recording'; R.error = info.error; toast(info.error, 'err'); }
+    else if (st === 'error') { R.phase = 'recording'; R.error = info.error; }
     else if (st === 'ended') {
       R.phase = 'idle'; R.error = null; R.time = 0; R.hist.fill(0);
       if (info.error) toast(info.error, 'err');
@@ -35,10 +35,34 @@ export const pinNow = async () => {
   const ok = await recorder.pin();
   toast(ok ? `📌 ปักหมุด ${fmtClock(R.time)}` : 'ปักหมุดไม่สำเร็จ', ok ? 'good' : 'err');
 };
-export async function toggleRecording() {
+let pendingOpen = false;
+export const formOpen = () => !!formEl;
+// ⌘R: never starts directly. Recording -> stop; form open -> submit; idle -> open the form.
+export function toggleRecording() {
   if (R.phase === 'recording') { recorder.stop(); return; }
   if (R.phase !== 'idle') return;
-  start(formEl ? readForm(formEl) : defaults());
+  if (formEl) { formEl.requestSubmit(); return; }
+  pendingOpen = true;
+  const name = window.LS.state.route && window.LS.state.route.name;
+  if (name === 'home' || name === 'record') tell('open'); else window.LS.navigate('#/');
+}
+
+// Global recording indicator (fixed pill, visible on every route).
+export function mountRecPill(el) {
+  const paint = (kind) => {
+    const on = R.phase === 'recording' || (R.phase === 'stopping' && !R.starting);
+    el.hidden = !on;
+    if (!on) { el.innerHTML = ''; return; }
+    if (kind === 'tick' && el.firstChild) { el.querySelector('.t').textContent = fmtClock(R.time); return; }
+    el.innerHTML = `<span class="dot"></span><span class="t">${fmtClock(R.time)}</span>`
+      + (R.phase === 'recording' ? '<button data-a="pin" aria-label="ปักหมุด">📌</button><button data-a="stop">⏹ หยุด</button>' : '<span>กำลังบันทึก…</span>');
+  };
+  el.onclick = (e) => {
+    const a = e.target.closest('button');
+    if (!a) { window.LS.navigate('#/'); return; }
+    if (a.dataset.a === 'pin') pinNow(); else recorder.stop();
+  };
+  subs.add(paint); paint('phase');
 }
 
 const warnText = () => R.error || `อัปโหลดค้าง ${R.backlog} ส่วน — เน็ต/เซิร์ฟเวอร์ช้า กำลังลองใหม่`;
@@ -125,7 +149,7 @@ export function mountRecordCard(el, { focused = false } = {}) {
       f.type.value = d.type; f.lang.value = d.lang; formEl = f;
       f.onsubmit = (e) => { e.preventDefault(); start(readForm(f)); };
       el.querySelector('[data-x]').onclick = () => { local = 'idle'; paint(); };
-      f.title.focus(); f.title.select();
+      f.querySelector('.cta').focus();
     } else {
       el.innerHTML = `<button class="rb" id="rec" aria-label="เริ่มอัด"><i></i></button>
         <div class="tm">00:00:00</div><div class="wave">${wave()}</div>
@@ -134,6 +158,7 @@ export function mountRecordCard(el, { focused = false } = {}) {
     }
   }
   const onSub = (kind) => {
+    if (kind === 'open') { if (pendingOpen && R.phase === 'idle') { pendingOpen = false; local = 'form'; paint(); } return; }
     if (kind === 'phase') { if (R.phase !== 'idle') local = 'idle'; paint(); return; }
     const tm = el.querySelector('#tm'), wv = el.querySelector('#wv'), wn = el.querySelector('#wn');
     if (tm) tm.textContent = fmtClock(R.time);
@@ -141,6 +166,7 @@ export function mountRecordCard(el, { focused = false } = {}) {
     if (wn) { wn.hidden = !(R.warn || R.error); wn.textContent = warnText(); }
   };
   subs.add(onSub);
+  if (pendingOpen && R.phase === 'idle') { pendingOpen = false; local = 'form'; }
   paint();
   return { destroy() { subs.delete(onSub); if (formEl && el.contains(formEl)) formEl = null; } };
 }

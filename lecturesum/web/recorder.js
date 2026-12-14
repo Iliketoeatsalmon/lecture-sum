@@ -17,7 +17,7 @@ export function createRecorder({ onLevel = () => {}, onTime = () => {}, onState 
 
   const emit = (extra = {}) => onState(st, { backlog: queue.length, warn: queue.length > WARN_BACKLOG, ...extra });
   const elapsed = () => (performance.now() - t0) / 1000;
-  const guard = (e) => { if (st === 'recording' || st === 'stopping') { e.preventDefault(); e.returnValue = ''; } };
+  const guard = (e) => { if (st === 'recording' || st === 'stopping' || st === 'error') { e.preventDefault(); e.returnValue = ''; } };
   const onVis = () => { if (document.visibilityState === 'visible' && st === 'recording') lockScreen(); };
 
   async function lockScreen() {
@@ -29,9 +29,9 @@ export function createRecorder({ onLevel = () => {}, onTime = () => {}, onState 
     if (actx) { try { actx.close(); } catch (e) { /* ignore */ } }
     if (wake) { try { wake.release(); } catch (e) { /* ignore */ } }
     stream = actx = wake = null;
-    window.removeEventListener('beforeunload', guard);
     document.removeEventListener('visibilitychange', onVis);
   }
+  const unguard = () => window.removeEventListener('beforeunload', guard);
   function meter() {
     try {
       actx = new (window.AudioContext || window.webkitAudioContext)();
@@ -78,7 +78,10 @@ export function createRecorder({ onLevel = () => {}, onTime = () => {}, onState 
     fatal = msg;
     if (mr && mr.state !== 'inactive') { try { mr.stop(); } catch (e) { /* ignore */ } }
     cleanup();
-    if (st !== 'stopping') { st = 'error'; emit({ error: msg }); }
+    if (st !== 'stopping') {
+      st = 'error'; emit({ error: msg });
+      if (!diskFull) window.LS.toast(msg + ' — ส่วนที่ส่งไปแล้วถูกเก็บไว้ กด หยุด แล้วใช้ "ประมวลผลส่วนที่อัดได้"', 'err');
+    }
   }
 
   function push(blob) {
@@ -95,13 +98,19 @@ export function createRecorder({ onLevel = () => {}, onTime = () => {}, onState 
     stream = await navigator.mediaDevices.getUserMedia({ audio: true }); // throws NotAllowed etc.
     try {
       job = await api.post('/api/recordings', { ...meta, mime: mime || 'audio/mp4' });
-    } catch (e) { cleanup(); throw e; }
+    } catch (e) { cleanup(); unguard(); throw e; }
     seq = 0; queue = []; fatal = null; diskFull = false; finished = null;
-    mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-    mr.ondataavailable = (e) => push(e.data);
-    mr.onerror = () => fail('ไมค์ขัดข้อง — หยุดอัด');
-    t0 = performance.now();
-    mr.start(SLICE_MS);
+    try {
+      mr = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
+      mr.ondataavailable = (e) => push(e.data);
+      mr.onerror = () => fail('ไมค์ขัดข้อง — หยุดอัด');
+      t0 = performance.now();
+      mr.start(SLICE_MS);
+    } catch (e) {
+      cleanup(); mr = null;
+      try { await api.post(`/api/recordings/${encodeURIComponent(job.id)}/stop`); } catch (e2) { /* server discards empty */ }
+      throw e;
+    }
     st = 'recording';
     tick = setInterval(() => onTime(elapsed()), 250);
     meter(); lockScreen();
@@ -129,6 +138,7 @@ export function createRecorder({ onLevel = () => {}, onTime = () => {}, onState 
       catch (e) { if (!wasError || e.status !== 409) error = error || e.detail; }
     }
     if (queue.length && !error) error = 'ส่งเสียงบางส่วนไม่ทัน — เก็บเท่าที่ส่งได้แล้ว';
+    unguard();
     st = 'ended';
     finished = { job: result, error, diskFull };
     emit(finished);
