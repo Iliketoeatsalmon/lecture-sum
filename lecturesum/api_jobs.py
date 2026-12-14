@@ -1,0 +1,128 @@
+"""Job routes: import, list, patch, delete, retry, audio, peaks."""
+from __future__ import annotations
+
+import os
+import tempfile
+from dataclasses import asdict
+from pathlib import Path
+
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
+
+from . import config, core, peaks, storage
+from .db import DB, Job
+from .worker import Worker
+
+BUSY = ("transcribing", "summarizing", "recording")
+
+
+def job_to_dict(job: Job, db: DB, *, include_segments: bool = False) -> dict:
+    d = asdict(job)
+    if not include_segments:
+        d.pop("segments", None)
+    d["audio_reachable"] = storage.is_reachable(job.audio_path)
+    d["pins"] = db.pins(job.id)
+    return d
+
+
+def _unlink(p) -> None:
+    try:
+        os.unlink(p)
+    except OSError:
+        pass
+
+
+def make_router(db: DB, worker: Worker) -> APIRouter:
+    r = APIRouter(prefix="/api")
+
+    def need(job_id: str) -> Job:
+        job = db.get(job_id)
+        if job is None:
+            raise HTTPException(404, "ไม่พบงานนี้")
+        return job
+
+    @r.post("/jobs")
+    async def create_job(file: UploadFile = File(...), title: str | None = Form(None),
+                         type: str = Form("lecture"), course: str | None = Form(None),
+                         lang: str | None = Form(None)):
+        orig = file.filename or "audio"
+        tmp = tempfile.NamedTemporaryFile(delete=False, suffix=Path(orig).suffix)
+        try:
+            with tmp:
+                while chunk := await file.read(1024 * 1024):
+                    tmp.write(chunk)
+            _, duration = core.probe_audio(tmp.name)
+            if not duration or duration <= 0:
+                return JSONResponse({"detail": "อ่านไฟล์เสียงไม่ได้"}, status_code=422)
+            cfg = config.load()
+            job = db.create_job(title=title or Path(orig).stem, type=type, course=course or None,
+                                lang=lang or cfg["default_lang"], audio_path=None,
+                                status="queued", duration=duration)
+            try:
+                dst = storage.import_file(Path(tmp.name), cfg["audio_dir"], job.id)
+            except storage.StorageUnavailable:
+                db.delete(job.id)
+                return JSONResponse({"detail": "ที่เก็บเสียงไม่พร้อม",
+                                     "storage": storage.status(cfg["audio_dir"]).to_dict()}, status_code=409)
+            except OSError as e:
+                db.delete(job.id)
+                return JSONResponse({"detail": f"บันทึกไฟล์ไม่สำเร็จ: {e}"}, status_code=507)
+            job = db.update(job.id, audio_path=str(dst))
+            worker.wake()
+            return job_to_dict(job, db)
+        finally:
+            _unlink(tmp.name)
+
+    @r.get("/jobs")
+    def list_jobs(type: str | None = None, course: str | None = None, limit: int = 50):
+        limit = max(1, min(limit, 500))
+        return [job_to_dict(j, db) for j in db.list(type=type, course=course, limit=limit)]
+
+    @r.get("/jobs/{job_id}")
+    def get_job(job_id: str):
+        return job_to_dict(need(job_id), db, include_segments=True)
+
+    @r.patch("/jobs/{job_id}")
+    def patch_job(job_id: str, body: dict):
+        need(job_id)
+        fields = {k: v for k, v in body.items() if k in ("title", "course", "type", "lang")}
+        return job_to_dict(db.update(job_id, **fields), db)
+
+    @r.delete("/jobs/{job_id}")
+    def delete_job(job_id: str, delete_audio: int = 0):
+        job = need(job_id)
+        if job.status in BUSY:
+            raise HTTPException(409, "งานนี้กำลังทำอยู่")
+        if delete_audio and job.audio_path and storage.is_reachable(job.audio_path):
+            _unlink(job.audio_path)
+        db.delete(job_id)
+        return {"ok": True}
+
+    @r.post("/jobs/{job_id}/retry")
+    def retry_job(job_id: str):
+        job = need(job_id)
+        if job.status not in ("error", "interrupted", "done"):
+            raise HTTPException(409, "งานนี้กำลังทำอยู่")
+        worker.retry(job_id)
+        worker.wake()
+        return job_to_dict(need(job_id), db)
+
+    @r.get("/jobs/{job_id}/audio")
+    def audio(job_id: str):
+        job = need(job_id)
+        if not storage.is_reachable(job.audio_path):
+            raise HTTPException(404, "ไม่พบไฟล์เสียง")
+        return FileResponse(job.audio_path, media_type=job.mime or None)
+
+    @r.get("/jobs/{job_id}/peaks")
+    def job_peaks(job_id: str):
+        job = need(job_id)
+        data = db.get_peaks(job_id)
+        if data is None:
+            if not storage.is_reachable(job.audio_path):
+                raise HTTPException(404, "ไม่พบไฟล์เสียง")
+            data = peaks.compute(job.audio_path, n=600)
+            db.set_peaks(job_id, data)
+        return {"peaks": data, "duration": job.duration}
+
+    return r

@@ -1,0 +1,94 @@
+import io, wave, struct, pytest
+from fastapi.testclient import TestClient
+from lecturesum import core, config
+from lecturesum.db import DB
+from lecturesum.worker import Worker
+from lecturesum.server import create_app
+
+def wav_bytes(seconds=1.0, rate=8000):
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
+        w.writeframes(b"".join(struct.pack("<h", (i % 200) * 50) for i in range(int(rate * seconds))))
+    return buf.getvalue()
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("LECTURE_SUM_HOME", str(tmp_path / "home"))
+    config.save({"audio_dir": str(tmp_path / "audio")})
+    db = DB(tmp_path / "t.db")
+    w = Worker(db, backend=None, summarize=lambda **k: "# s")
+    return TestClient(create_app(db, w)), db
+
+def test_import_and_get(client):
+    c, db = client
+    r = c.post("/api/jobs", files={"file": ("lec.wav", wav_bytes(), "audio/wav")}, data={"type": "lecture", "course": "CS101"})
+    assert r.status_code == 200, r.text
+    j = r.json(); assert j["title"] == "lec" and j["status"] == "queued" and j["audio_reachable"]
+    assert c.get(f"/api/jobs/{j['id']}").json()["course"] == "CS101"
+    assert len(c.get("/api/jobs").json()) == 1
+
+def test_import_garbage_422(client):
+    c, _ = client
+    r = c.post("/api/jobs", files={"file": ("x.m4a", b"not audio", "audio/mp4")})
+    assert r.status_code == 422
+
+def test_import_storage_missing_409(client):
+    c, _ = client
+    c.put("/api/settings", json={"audio_dir": "/Volumes/__nope__/LS"})
+    r = c.post("/api/jobs", files={"file": ("lec.wav", wav_bytes(), "audio/wav")})
+    assert r.status_code == 409 and r.json()["storage"]["available"] is False
+
+def test_audio_range_and_peaks(client):
+    c, _ = client
+    j = c.post("/api/jobs", files={"file": ("lec.wav", wav_bytes(2), "audio/wav")}).json()
+    r = c.get(f"/api/jobs/{j['id']}/audio", headers={"Range": "bytes=0-99"})
+    assert r.status_code == 206 and len(r.content) == 100
+    p = c.get(f"/api/jobs/{j['id']}/peaks").json()
+    assert len(p["peaks"]) == 600 and max(p["peaks"]) == pytest.approx(1.0)
+
+def test_patch_delete_retry(client):
+    c, db = client
+    j = c.post("/api/jobs", files={"file": ("lec.wav", wav_bytes(), "audio/wav")}).json()
+    assert c.patch(f"/api/jobs/{j['id']}", json={"title": "New"}).json()["title"] == "New"
+    db.update(j["id"], status="error", error="x")
+    assert c.post(f"/api/jobs/{j['id']}/retry").json()["status"] == "queued"
+    assert c.delete(f"/api/jobs/{j['id']}?delete_audio=1").status_code == 200
+    assert c.get(f"/api/jobs/{j['id']}").status_code == 404
+
+def test_settings_roundtrip_and_suggest(client, tmp_path):
+    c, _ = client
+    vault = tmp_path / "v"; (vault / "Lectures" / "CS101 Circuits").mkdir(parents=True)
+    c.put("/api/settings", json={"vault_path": str(vault)})
+    assert c.get("/api/settings").json()["vault_path"] == str(vault)
+    assert c.get("/api/courses/suggest").json() == ["CS101 Circuits"]
+
+def test_status_shape(client, monkeypatch):
+    from lecturesum import health
+    monkeypatch.setattr(health, "claude_status", lambda refresh=False: {"installed": True, "ok": True, "detail": ""})
+    monkeypatch.setattr(health, "model_status", lambda m: {"ready": True, "downloading": False, "error": None})
+    s = client[0].get("/api/status").json()
+    assert s["claude"]["ok"] and s["model"]["ready"] and "available" in s["storage"]
+
+def test_retry_and_delete_409_while_transcribing(client):
+    c, db = client
+    j = c.post("/api/jobs", files={"file": ("lec.wav", wav_bytes(), "audio/wav")}).json()
+    db.update(j["id"], status="transcribing")
+    assert c.post(f"/api/jobs/{j['id']}/retry").status_code == 409
+    assert c.delete(f"/api/jobs/{j['id']}").status_code == 409
+
+def test_peaks_compute_silent(tmp_path):
+    from lecturesum import peaks
+    p = tmp_path / "s.wav"
+    with wave.open(str(p), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000)
+        w.writeframes(b"\x00\x00" * 8000)
+    out = peaks.compute(str(p), n=600)
+    assert len(out) == 600 and max(out) == 0.0
+
+def test_settings_put_ignores_unknown(client):
+    c, _ = client
+    r = c.put("/api/settings", json={"bogus": 1, "theme": "dark"})
+    assert r.status_code == 200
+    s = c.get("/api/settings").json()
+    assert "bogus" not in s and s["theme"] == "dark"
