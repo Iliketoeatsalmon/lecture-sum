@@ -74,6 +74,7 @@ def test_pair_code_409_then_payload(ctx):
     assert p["fp"] == "ab" * 32 and p["code"] == d["code"] and p["port"] == 47820 and p["v"] == 1
     assert p["hosts"] == ["192.168.1.5", "100.1.2.3"]
     assert d["qr_svg"].startswith("<svg") and d["expires_at"] > 0
+    assert 'xmlns="http://www.w3.org/2000/svg"' in d["qr_svg"] and "viewBox" in d["qr_svg"]
 
 
 def test_devices_list_revoke(ctx):
