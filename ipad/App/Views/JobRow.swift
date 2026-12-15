@@ -37,27 +37,44 @@ struct JobDetailView: View {
     @State private var segments: [Segment] = []
     @State private var error: String?
 
+    @State private var tab = 0
+
+    private struct Row: Identifiable { let id: Int; let t: Double; let text: String }
+
+    private var rows: [Row] {
+        var r = segments.enumerated().map { Row(id: $0.offset, t: $0.element.start, text: "[\(Self.stamp($0.element.start))] \($0.element.text)") }
+        for (i, p) in (job?.pins ?? []).enumerated() { r.append(Row(id: 100_000 + i, t: p.t, text: "📌 [\(Self.stamp(p.t))] \(p.label)")) }
+        return r.sorted { ($0.t, $0.id) < ($1.t, $1.id) }
+    }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                if let job {
+        VStack(spacing: 0) {
+            if let job {
+                Picker("", selection: $tab) {
+                    Text("สรุป").tag(0)
+                    Text("ทรานสคริปต์").tag(1)
+                }
+                .pickerStyle(.segmented).padding()
+                if tab == 0 {
                     if let md = job.summaryMd, !md.isEmpty {
-                        MarkdownView(markdown: md).frame(minHeight: 600)
+                        MarkdownView(markdown: md)
+                            .padding(.horizontal)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     } else {
                         Text(JobStatusText.text(job)).foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    if !segments.isEmpty {
-                        DisclosureGroup("ทรานสคริปต์") {
-                            LazyVStack(alignment: .leading, spacing: 6) {
-                                ForEach(Array(segments.enumerated()), id: \.offset) { _, s in
-                                    Text("[\(Self.stamp(s.start))] \(s.text)").font(.callout).textSelection(.enabled)
-                                }
-                            }
-                        }
-                    }
-                } else if let error { Text(error).foregroundStyle(.red) } else { ProgressView() }
+                } else if rows.isEmpty {
+                    Text("ยังไม่มีทรานสคริปต์").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List(rows) { Text($0.text).font(.callout).textSelection(.enabled) }
+                }
+            } else if let error {
+                Text(error).foregroundStyle(.red).padding()
+                Spacer()
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding()
         }
         .navigationTitle(job?.title ?? "คลาส")
         .task(id: jobId) {

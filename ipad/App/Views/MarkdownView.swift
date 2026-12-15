@@ -22,6 +22,8 @@ struct MarkdownView: UIViewRepresentable {
         cfg.userContentController = ucc
         let wv = WKWebView(frame: .zero, configuration: cfg)
         wv.isOpaque = false
+        wv.scrollView.isScrollEnabled = true
+        wv.scrollView.contentInsetAdjustmentBehavior = .automatic
         wv.backgroundColor = .clear
         wv.scrollView.backgroundColor = .clear
         wv.navigationDelegate = context.coordinator
