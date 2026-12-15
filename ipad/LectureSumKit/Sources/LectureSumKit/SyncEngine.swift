@@ -57,6 +57,8 @@ public actor SyncEngine {
     var api: PushAPI?
     var uploader: BackgroundUploader?
     var containerDir: URL
+    /// Where overwritten local ink is kept (the app points this at Documents/Exports/conflicts).
+    var conflictsDir: URL?
     var pushing = false
     var rerun = false
     /// When set (foreground run loop), `enqueue` kicks `pushPending()` immediately instead of waiting for the long-poll.
@@ -65,7 +67,8 @@ public actor SyncEngine {
 
     /// `containerDir`: base for relative outbox file paths and `conflicts/` (defaults to the parent of `pdfDir`).
     public init(store: LocalStore, transport: Transport, pdfDir: URL, orphanInkDir: URL,
-                containerDir: URL? = nil, uploader: BackgroundUploader? = nil) {
+                containerDir: URL? = nil, conflictsDir: URL? = nil, uploader: BackgroundUploader? = nil) {
+        self.conflictsDir = conflictsDir
         self.store = store; self.transport = transport; self.pdfDir = pdfDir
         self.api = transport; self.uploader = uploader ?? ForegroundUploader(transport: transport)
         self.containerDir = containerDir ?? pdfDir.deletingLastPathComponent()

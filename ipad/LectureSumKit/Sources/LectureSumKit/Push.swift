@@ -267,7 +267,7 @@ extension SyncEngine {
         // Server has a newer version: keep ours as a conflict file, adopt the server's.
         let (gst, blob, h) = try await call("GET", path)
         guard gst == 200 else { throw failure(gst, blob) }
-        let dir = containerDir.appendingPathComponent("conflicts")
+        let dir = conflictsDir ?? containerDir.appendingPathComponent("conflicts")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let ms = Int(Date().timeIntervalSince1970 * 1000)
         try local.data.write(to: dir.appendingPathComponent("\(docId)-\(page)-\(ms).drawing"))
