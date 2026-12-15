@@ -91,12 +91,15 @@ struct DocDetailView: View {
     }
 
     private var packLabel: String {
-        switch doc?.packStatus {
-        case "queued": "✨ รอคิว"
-        case "running", "generating": "✨ กำลังสรุป…"
-        case "ready", "done": "✨ เสร็จ — 📖 เปิดชุดทบทวน"
-        case "error": "✨ ผิดพลาด — ลองใหม่"
-        default: "✨ สรุปสไลด์"
+        // Plain String switch (not Optional pattern) — the Xcode 27.3 compiler
+        // crashed type-checking the Optional<String> switch-expression form.
+        let status: String = doc?.packStatus ?? ""
+        switch status {
+        case "queued": return "✨ รอคิว"
+        case "running", "generating": return "✨ กำลังสรุป…"
+        case "ready", "done": return "✨ เสร็จ — 📖 เปิดชุดทบทวน"
+        case "error": return "✨ ผิดพลาด — ลองใหม่"
+        default: return "✨ สรุปสไลด์"
         }
     }
 
