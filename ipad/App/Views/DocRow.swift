@@ -30,6 +30,9 @@ struct DocDetailView: View {
     @State private var doc: Document?
     @State private var showPack = false
     @State private var note: String?
+    @State private var loadingPack = false
+    @State private var notebookPage: Int?
+    @State private var openNotebook = false
 
     var body: some View {
         VStack(spacing: 16) {
@@ -37,28 +40,37 @@ struct DocDetailView: View {
                 Text(doc.title.isEmpty ? doc.filename : doc.title).font(.title2.bold())
                 Text("\(doc.pages) หน้า").foregroundStyle(.secondary)
             }
-            Button("📖 ชุดทบทวน") { Task { await openPack() } }.buttonStyle(.borderedProminent)
+            Button { Task { await openPack() } } label: {
+                if loadingPack { ProgressView() } else { Text("📖 ชุดทบทวน") }
+            }.buttonStyle(.borderedProminent).disabled(loadingPack)
             Button("✨ สรุปสไลด์") { Task { await model.requestPack(docId: docId); note = "ส่งคำขอสรุปแล้ว" } }
                 .buttonStyle(.bordered)
-            Button("เปิดสมุด") {}.buttonStyle(.bordered).disabled(true)
-            Text("สมุดเขียนมือ: เร็วๆ นี้").font(.caption).foregroundStyle(.secondary)
+            Button("เปิดสมุด") { notebookPage = 1; openNotebook = true }.buttonStyle(.bordered)
             if let note { Text(note).foregroundStyle(.secondary) }
         }
         .padding()
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(doc?.title ?? "สไลด์")
         .task(id: docId) { doc = model.docs.first { $0.id == docId } }
+        .navigationDestination(isPresented: $openNotebook) {
+            NotebookView(docId: docId, title: doc?.title.isEmpty == false ? doc!.title : (doc?.filename ?? "สไลด์"),
+                         startPage: notebookPage ?? 1)
+        }
         .sheet(isPresented: $showPack) {
             NavigationStack {
-                MarkdownView(markdown: doc?.packMd ?? "", mode: .pack)
+                MarkdownView(markdown: doc?.packMd ?? "", mode: .pack, onPage: { n in
+                    showPack = false; notebookPage = n; openNotebook = true
+                })
                     .padding()
                     .navigationTitle("ชุดทบทวน")
                     .toolbar { Button("ปิด") { showPack = false } }
             }
+            .presentationSizing(.page)
         }
     }
 
     private func openPack() async {
+        loadingPack = true; defer { loadingPack = false }
         do {
             let d = try await model.fetchDocument(docId)
             doc = d
