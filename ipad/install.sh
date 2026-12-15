@@ -9,6 +9,7 @@ BUILD_DIR="$HERE/build"
 SIM_BUNDLE_ID="local.lecturesum.ipad"
 MODE="device"
 DRY=0
+FIRST_INSTALL=0
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -16,7 +17,8 @@ for a in "$@"; do
   case "$a" in
     --simulator) MODE="simulator" ;;
     --dry-run) DRY=1 ;;
-    -h|--help) echo "ใช้: ipad/install.sh [--simulator] [--dry-run]"; exit 0 ;;
+    --first-install) FIRST_INSTALL=1 ;;
+    -h|--help) echo "ใช้: ipad/install.sh [--simulator] [--dry-run] [--first-install]"; exit 0 ;;
     *) echo "ไม่รู้จักตัวเลือก: $a" >&2; exit 2 ;;
   esac
 done
@@ -128,6 +130,7 @@ PY
 }
 
 installed_bundle_id() {
+  rm -f "$TMP/apps.json"
   xcrun devicectl device info apps --device "$1" --json-output "$TMP/apps.json" >/dev/null 2>&1 || return 1
   python3 -I - "$TMP/apps.json" <<'PY'
 import json, sys
@@ -277,20 +280,41 @@ fi
 
 # ---------- 3. .local.env ----------
 BUNDLE_ID=""
-if [ -f "$ENV_FILE" ]; then
+if [ -n "${LS_BUNDLE_ID:-}" ]; then
+  BUNDLE_ID="$LS_BUNDLE_ID"   # ตั้งเองชัดๆ ชนะ .local.env (จะบันทึกลง .local.env หลังติดตั้งสำเร็จ)
+elif [ -f "$ENV_FILE" ]; then
   BUNDLE_ID="$(grep -E '^LS_BUNDLE_ID=' "$ENV_FILE" | head -1 | cut -d= -f2- || true)"
 fi
-if [ -z "$BUNDLE_ID" ]; then BUNDLE_ID="${LS_BUNDLE_ID:-}"; fi
-# ใช้ ID ของแอปที่ติดตั้งอยู่แล้ว (ให้ติดตั้งทับ ข้อมูลไม่หาย) ไม่งั้นคำนวณจาก Team (คงที่ทุกเครื่อง)
-if [ -z "$BUNDLE_ID" ]; then BUNDLE_ID="$(installed_bundle_id "$DEV_ID" 2>/dev/null || true)"; fi
 if [ -z "$BUNDLE_ID" ]; then
-  BUNDLE_ID="local.lecturesum.ipad.$(printf %s "$TEAM" | shasum -a 256 | cut -c1-6)"
+  # ไม่มี .local.env: ถามจากแอปที่ติดตั้งอยู่ (ให้ติดตั้งทับ ข้อมูลไม่หาย)
+  if BUNDLE_ID="$(installed_bundle_id "$DEV_ID" 2>/dev/null)"; then :
+  else
+    BUNDLE_ID=""
+    if [ -f "$TMP/apps.json" ] && python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$TMP/apps.json" 2>/dev/null; then
+      : # อ่านรายการแอปได้ แต่ไม่มี Lecture Sum = ติดตั้งครั้งแรกจริง
+    else
+      cat >&2 <<'MSG'
+⚠️  อ่านรายการแอปบน iPad ไม่ได้ (iPad ล็อกอยู่ หรือการเชื่อมต่อหลุด) และไม่มี .local.env
+    ถ้าเคยติดตั้งแอปนี้ด้วยรหัส (Bundle ID) อื่น ข้อมูลเก่าจะอยู่ในแอปเดิม และการ build ด้วยรหัสใหม่จะได้แอปคนละตัวที่ไม่มีข้อมูลเดิม
+    ทางเลือก: ปลดล็อก iPad แล้วรันใหม่ / ระบุรหัสเดิม LS_BUNDLE_ID=<รหัสเดิม> ipad/install.sh / หรือยืนยันว่าเป็นการติดตั้งครั้งแรกด้วย --first-install
+MSG
+      if [ "$FIRST_INSTALL" = 1 ]; then
+        echo "ยืนยันด้วย --first-install แล้ว — ใช้รหัสที่คำนวณจาก Team" >&2
+      elif [ -t 0 ]; then
+        printf 'นี่คือการติดตั้งครั้งแรกจริงๆ ใช่ไหม? [y/N] ' >&2; read -r ans || ans=""
+        case "$ans" in y|Y|yes|YES) ;; *) die "ยกเลิก — ปลดล็อก iPad หรือระบุ LS_BUNDLE_ID แล้วรันใหม่" ;; esac
+      else
+        die "ไม่แน่ใจว่าเป็นการติดตั้งครั้งแรก — ระบุ LS_BUNDLE_ID=<รหัสเดิม> หรือ --first-install"
+      fi
+    fi
+    BUNDLE_ID="local.lecturesum.ipad.$(printf %s "$TEAM" | shasum -a 256 | cut -c1-6)"
+  fi
 fi
+# .local.env จะถูกเขียนหลังติดตั้งสำเร็จเท่านั้น (ขั้น 7)
 write_env() {
   printf 'LS_TEAM=%s\nLS_BUNDLE_ID=%s\nLS_EXPIRES=%s\n' "$TEAM" "$BUNDLE_ID" "$1" >"$ENV_FILE"
   chmod 600 "$ENV_FILE"
 }
-[ -f "$ENV_FILE" ] || write_env ""
 
 # ---------- 5. Build ----------
 echo "กำลังสร้างโปรเจกต์และ build สำหรับ $DEV_NAME (ครั้งแรกอาจใช้เวลาหลายนาที)..."
@@ -311,7 +335,7 @@ if ! ls -d "$BUILD_DIR"/Build/Products/Release-iphoneos/*.app >/dev/null 2>&1 ||
   echo "build ไม่ผ่าน — 30 บรรทัดสุดท้าย:" >&2
   tail -30 "$TMP/build.log" >&2
   echo >&2
-  grep -qiE 'license|runFirstLaunch' "$TMP/build.log" && echo "  - Xcode ยังไม่ยอมรับ license/ติดตั้งส่วนเสริม: รันเอง (ต้องใช้รหัส Mac): sudo xcodebuild -runFirstLaunch" >&2
+  grep -qE 'You have not agreed to the Xcode license|xcodebuild -runFirstLaunch' "$TMP/build.log" && echo "  - Xcode ยังไม่ยอมรับ license/ติดตั้งส่วนเสริม: รันเอง (ต้องใช้รหัส Mac): sudo xcodebuild -runFirstLaunch" >&2
   grep -qiE 'iOS .* is not installed|platform.*not installed' "$TMP/build.log" && echo "  - ขาด iOS platform: รัน xcodebuild -downloadPlatform iOS" >&2
   grep -qiE 'maximum number of apps|3 apps|too many' "$TMP/build.log" && echo "  - Apple ID ฟรีลงแอปได้สูงสุด 3 แอปต่อ 7 วัน: ลบแอปอื่นที่ติดตั้งผ่าน Xcode ออกก่อน (ห้ามลบ Lecture Sum)" >&2
   cat >&2 <<'MSG'

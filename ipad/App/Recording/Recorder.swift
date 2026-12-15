@@ -252,6 +252,10 @@ final class Recorder {
                     lastAdvance = Date()
                     Self.preferBuiltInMic()
                     if self.restartEngine() { self.error = "เสียงหยุดไหลชั่วคราว — เริ่มไมโครโฟนใหม่ให้แล้ว" }
+                    else {
+                        self.error = "ไมโครโฟนไม่ตอบสนองและเริ่มใหม่ไม่ได้ — พักการอัดไว้ให้แล้ว กดอัดต่อเพื่อลองใหม่"
+                        if self.state == .recording { self.setPaused(true) }
+                    }
                 }
             }
         }

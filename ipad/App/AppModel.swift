@@ -315,28 +315,34 @@ final class AppModel {
     /// Discarding an upload never destroys the file: it moves to Exports/unsent/ (visible in Files) and the
     /// pending local row goes away so it doesn't show "รอส่ง" forever.
     func discardFailed(_ seq: Int) async {
-        if let row = failed.first(where: { $0.seq == seq }) { keepUnsent(row.item) }
+        if let row = failed.first(where: { $0.seq == seq }), !keepUnsent(row.item) {
+            actionError = "ย้ายไฟล์ไปไว้ที่ unsent ไม่สำเร็จ จึงยังไม่ทิ้งรายการนี้ (พื้นที่เต็มหรือไฟล์ถูกล็อก?)"
+            return
+        }
         await engine?.discard(seq: seq)
         await refresh()
     }
 
-    private func keepUnsent(_ item: OutboxItem) {
+    @discardableResult
+    private func keepUnsent(_ item: OutboxItem) -> Bool {
         let fm = FileManager.default
+        var ok = true
         func move(_ rel: String) {
             let src = paths.root.appendingPathComponent(rel)
             guard fm.fileExists(atPath: src.path) else { return }
-            try? fm.createDirectory(at: paths.unsent, withIntermediateDirectories: true)
+            do { try fm.createDirectory(at: paths.unsent, withIntermediateDirectories: true) } catch { ok = false; return }
             var dest = paths.unsent.appendingPathComponent(src.lastPathComponent)
             if fm.fileExists(atPath: dest.path) { dest = paths.unsent.appendingPathComponent("\(Int(Date().timeIntervalSince1970))-\(src.lastPathComponent)") }
-            try? fm.moveItem(at: src, to: dest)
+            do { try fm.moveItem(at: src, to: dest) } catch { ok = false }
         }
         switch item {
         case let .uploadDocument(id, _, _, file):
-            move(file); try? store?.deleteDocument(id: id)
+            move(file); if ok { try? store?.deleteDocument(id: id) }
         case let .uploadRecording(jobId, _, _, _, _, _, _, file):
-            move(file); move("Recordings/\(jobId).json"); try? store?.deleteJob(id: jobId)
+            move(file); move("Recordings/\(jobId).json"); if ok { try? store?.deleteJob(id: jobId) }
         default: break
         }
+        return ok
     }
 
     // MARK: Housekeeping

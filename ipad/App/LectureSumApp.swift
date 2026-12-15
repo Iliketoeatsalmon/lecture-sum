@@ -1,3 +1,4 @@
+import LectureSumKit
 import SwiftUI
 
 @main
@@ -40,7 +41,7 @@ struct LectureSumApp: App {
             .onOpenURL { url in
                 guard url.isFileURL, url.pathExtension.lowercased() == "pdf" else { return }
                 if model.isPaired { model.incomingPDF = url } else {
-                    if url.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: url) }
+                    if ImportHelpers.isAppOwnedInboxCopy(url: url, documents: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0], tmp: FileManager.default.temporaryDirectory) { try? FileManager.default.removeItem(at: url) }
                     model.actionError = "จับคู่กับ Mac ก่อน แล้วลองนำเข้าอีกครั้ง"
                 }
             }

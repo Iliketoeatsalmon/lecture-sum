@@ -69,7 +69,7 @@ extension SyncEngine {
                 try? store.outboxFailed(seq: seq, error: m, permanent: true)
             } catch PushFail.inFlight {
                 // Background transfer running: park the row (no failure penalty) so other items keep flowing.
-                try? store.outboxDefer(seq: seq, seconds: 30)
+                try? store.outboxDefer(seq: seq, seconds: 30, expectedNextAt: row.nextAt)
                 continue
             } catch PushFail.stop(let m) {
                 if m == "unauthorized" { setState(.unpaired) }

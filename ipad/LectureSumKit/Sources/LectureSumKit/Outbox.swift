@@ -147,8 +147,15 @@ extension LocalStore {
         }
     }
 
-    func outboxDefer(seq: Int, seconds: Double, now: Date = Date()) throws {
-        try locked { try db.exec("UPDATE outbox SET next_at=? WHERE seq=?", [.double(now.timeIntervalSince1970 + seconds), .int(Int64(seq))]) }
+    /// `expectedNextAt`: only defer if the row still has the next_at it was picked with (a concurrent wake sets 0).
+    func outboxDefer(seq: Int, seconds: Double, expectedNextAt: Double? = nil, now: Date = Date()) throws {
+        try locked {
+            if let e = expectedNextAt {
+                try db.exec("UPDATE outbox SET next_at=? WHERE seq=? AND next_at=?", [.double(now.timeIntervalSince1970 + seconds), .int(Int64(seq)), .double(e)])
+            } else {
+                try db.exec("UPDATE outbox SET next_at=? WHERE seq=?", [.double(now.timeIntervalSince1970 + seconds), .int(Int64(seq))])
+            }
+        }
     }
 
     func outboxRewrite(seq: Int, _ item: OutboxItem) throws {

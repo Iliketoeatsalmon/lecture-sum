@@ -62,7 +62,7 @@ struct IncomingPDFSheet: View {
     }
 
     private func finish() {
-        if url.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: url) }
+        if ImportHelpers.isAppOwnedInboxCopy(url: url, documents: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0], tmp: FileManager.default.temporaryDirectory) { try? FileManager.default.removeItem(at: url) }
         model.incomingPDF = nil
     }
 }
