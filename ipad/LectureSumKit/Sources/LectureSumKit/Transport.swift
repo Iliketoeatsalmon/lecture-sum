@@ -54,6 +54,8 @@ public actor Transport {
 
     private func url(_ host: String, _ path: String) throws -> URL {
         var h = host
+        // A zone id is only meaningful on IPv6 link-local; strip it from IPv4 literals / names.
+        if !h.contains(":"), let r = h.range(of: "%") { h = String(h[..<r.lowerBound]) }
         if h.contains(":") && !h.hasPrefix("[") {
             // IPv6 literal: a zone id (fe80::1%en0) must be percent-encoded as %25 inside a URL.
             if let r = h.range(of: "%"), !h.hasSuffix("%25"), !h[r.lowerBound...].hasPrefix("%25") { h.replaceSubrange(r, with: "%25") }
@@ -117,14 +119,20 @@ public actor Transport {
     public func request(_ method: String, _ path: String, body: Data? = nil, headers: [String: String] = [:],
                         timeout: TimeInterval = 60) async throws -> (Int, Data, [String: String]) {
         var last: Error = SyncError.noHost
-        for h in orderedHosts() {
+        let hosts = orderedHosts()
+        for (i, h) in hosts.enumerated() {
+            // A dead earlier host must not eat the whole timeout: cap it so fallback happens promptly.
+            let t = i < hosts.count - 1 ? min(timeout, 8) : timeout
             do {
-                let r = try await send(host: h, method: method, path: path, body: body, headers: headers, timeout: timeout, auth: true)
+                let r = try await send(host: h, method: method, path: path, body: body, headers: headers, timeout: t, auth: true)
                 preferred = h; endpoint.host = h
                 return r
             } catch let e as URLError {
-                last = e
-                if e.code == .timedOut && timeout > 3 { throw e }
+                if e.code == .cancelled { throw e }
+                last = e   // any transport-level error (incl. timeout): try the next host
+                continue
+            } catch SyncError.badPayload {
+                last = SyncError.badPayload   // unusable host string (e.g. invalid URL): try the next host
                 continue
             }
         }

@@ -143,7 +143,12 @@ final class AppModel {
     func startSync() {
         guard let engine, syncTask == nil else { return }
         syncTask = Task { await engine.runForeground() }
-        if let fp = pairedFp, let transport { discovery.start(fp: fp) { [weak self] host in self?.preferredHost = host; Task { await transport.setPreferredHost(host) } } }
+        if let fp = pairedFp, let transport {
+            discovery.start(fp: fp, verify: { host in (try? await transport.hello(host: host)) != nil }) { [weak self] host in
+                self?.preferredHost = host
+                Task { await transport.setPreferredHost(host) }
+            }
+        }
     }
 
     func stopSync() {

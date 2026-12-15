@@ -10,10 +10,13 @@ final class Discovery {
     private var gotV4: Set<String> = []
     private var fp = ""
     private var onHost: (@MainActor (String) -> Void)?
+    private var verify: (@MainActor (String) async -> Bool)?
 
-    func start(fp: String, onHost: @escaping @MainActor (String) -> Void) {
+    /// `verify` must confirm hello + fingerprint on the candidate; hosts that fail are never reported.
+    func start(fp: String, verify: @escaping @MainActor (String) async -> Bool,
+               onHost: @escaping @MainActor (String) -> Void) {
         stop()
-        self.fp = fp.lowercased(); self.onHost = onHost
+        self.fp = fp.lowercased(); self.onHost = onHost; self.verify = verify
         let b = NWBrowser(for: .bonjourWithTXTRecord(type: "_lecturesum._tcp", domain: nil), using: .tcp)
         b.browseResultsChangedHandler = { [weak self] results, _ in
             MainActor.assumeIsolated { self?.handle(Array(results)) }
@@ -49,8 +52,8 @@ final class Discovery {
                 switch state {
                 case .ready:
                     if case let .hostPort(host, _)? = c.currentPath?.remoteEndpoint, let h = Self.hostString(host) {
-                        if case .ipv4 = host { self.gotV4.insert(key); self.onHost?(h) }
-                        else if !self.gotV4.contains(key) { self.onHost?(h) }  // IPv6 only when no IPv4 seen
+                        if case .ipv4 = host { self.gotV4.insert(key); self.report(h) }
+                        else if !self.gotV4.contains(key) { self.report(h) }  // IPv6 only when no IPv4 seen
                     }
                     c.cancel()
                 case .failed, .cancelled:
@@ -62,12 +65,24 @@ final class Discovery {
         c.start(queue: .main)
     }
 
+    private func report(_ h: String) {
+        Task { [weak self] in
+            guard let self, let verify = self.verify else { return }
+            if await verify(h) { self.onHost?(h) }
+        }
+    }
+
     private static func hostString(_ h: NWEndpoint.Host) -> String? {
         switch h {
-        case .ipv4(let a): return "\(a)"
-        case .ipv6(let a): return "\(a)"  // keep %scope for link-local
+        case .ipv4(let a): return stripScope("\(a)")  // IPv4 never carries a zone
+        case .ipv6(let a):
+            let t = "\(a)"
+            // keep %scope only for link-local fe80::/10
+            return t.lowercased().hasPrefix("fe8") || t.lowercased().hasPrefix("fe9") || t.lowercased().hasPrefix("fea") || t.lowercased().hasPrefix("feb") ? t : stripScope(t)
         case .name(let n, _): return n
         @unknown default: return nil
         }
     }
+
+    private static func stripScope(_ s: String) -> String { s.split(separator: "%", maxSplits: 1).first.map(String.init) ?? s }
 }
