@@ -25,6 +25,9 @@ final class AppModel {
     var requestedTab: Int?
     var remapNotice: String?
     var recovery: [RecoveryCandidate] = []
+    var blocked: [OutboxRow] = []
+    let profileExpiry = ProvisionInfo.expirationDate()
+    private var savedHost: String?
     let recorder = Recorder()
 
     let paths: Paths
@@ -37,25 +40,35 @@ final class AppModel {
     private var active = false
     private let discovery = Discovery()
 
+    /// True when the free-profile expires in under 2 days (never in the simulator: no profile there).
+    var expiryWarning: Bool { profileExpiry.map { $0.timeIntervalSinceNow < 2 * 86400 } ?? false }
+
     struct Paths {
         let root: URL
+        let documents: URL
         var db: URL { root.appendingPathComponent("store.sqlite") }
         var pdf: URL { root.appendingPathComponent("PDF", isDirectory: true) }
         var recordings: URL { root.appendingPathComponent("Recordings", isDirectory: true) }
-        var exports: URL { root.appendingPathComponent("Exports", isDirectory: true) }
+        /// Visible in the Files app (UIFileSharingEnabled): everything the app keeps for the user lives here.
+        var exports: URL { documents.appendingPathComponent("Exports", isDirectory: true) }
         var discarded: URL { exports.appendingPathComponent("discarded", isDirectory: true) }
-        var conflicts: URL { root.appendingPathComponent("conflicts", isDirectory: true) }
-        var orphanInk: URL { root.appendingPathComponent("orphan-ink", isDirectory: true) }
+        var unsent: URL { exports.appendingPathComponent("unsent", isDirectory: true) }
+        var conflicts: URL { exports.appendingPathComponent("conflicts", isDirectory: true) }
+        var orphanInk: URL { exports.appendingPathComponent("orphan-ink", isDirectory: true) }
     }
 
     init() {
         let base = (try? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                  appropriateFor: nil, create: true)) ?? FileManager.default.temporaryDirectory
-        paths = Paths(root: base.appendingPathComponent("LectureSum", isDirectory: true))
+        let docs = (try? FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
+            ?? base
+        paths = Paths(root: base.appendingPathComponent("LectureSum", isDirectory: true), documents: docs)
+        ExportsMigration.run(oldRoot: paths.root, exports: paths.exports)
         do {
             for d in [paths.root, paths.pdf, paths.recordings, paths.exports, paths.conflicts, paths.orphanInk] {
                 try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
             }
+            ExportsMigration.excludeFromBackup([paths.pdf, paths.recordings])
             store = try LocalStore(url: paths.db)
         } catch {
             startupError = "เปิดฐานข้อมูลในเครื่องไม่ได้: \(error.localizedDescription)"
@@ -120,9 +133,11 @@ final class AppModel {
         guard let store else { return }
         let t = Transport(endpoint: ep, tokens: tokens)
         transport = t
+        savedHost = ep.host
+        URLSessionUploader.shared.setOnCompleted { [weak self] id in MainActor.assumeIsolated { self?.uploadFinished(id) } }
         URLSessionUploader.shared.attach(transport: t, fp: ep.fp)
         engine = SyncEngine(store: store, transport: t, pdfDir: paths.pdf, orphanInkDir: paths.orphanInk,
-                            containerDir: paths.root, uploader: URLSessionUploader.shared)
+                            containerDir: paths.root, conflictsDir: paths.conflicts, uploader: URLSessionUploader.shared)
         pairedFp = ep.fp
         preferredHost = ep.host
         isPaired = true
@@ -138,6 +153,7 @@ final class AppModel {
         let t = transport
         Task { await t?.close() }
         transport = nil; engine = nil
+        URLSessionUploader.shared.setOnCompleted(nil)
         URLSessionUploader.shared.attach(transport: nil, fp: nil)
         isPaired = false; pairedFp = nil; syncState = .unpaired
         pairingError = nil
@@ -166,10 +182,32 @@ final class AppModel {
         discovery.stop()
     }
 
+    /// Quick host probe (not a long-poll pull) so the spinner never waits 25 s.
     func retryConnect() async {
         guard let engine else { return }
-        _ = try? await engine.pullOnce()
+        await engine.reconnectProbe()
         await refresh()
+    }
+
+    /// A background upload task ended (possibly while the app was suspended/relaunched): send `finish` now, under a
+    /// background task so it can complete even if the screen is locked.
+    private func uploadFinished(_ uploadId: String) {
+        guard let engine else { return }
+        let app = UIApplication.shared
+        let box = BGBox()
+        box.id = app.beginBackgroundTask { app.endBackgroundTask(box.id) }
+        Task {
+            await engine.uploadCompleted(uploadId: uploadId)
+            app.endBackgroundTask(box.id)
+        }
+    }
+
+    /// Persist the last good host so the next launch starts from it.
+    private func rememberHost() {
+        guard case .online(let h) = syncState, h != savedHost, let store, let s = try? store.kv("pair.endpoint"),
+              var ep = (s.data(using: .utf8)).flatMap({ try? JSONDecoder().decode(Endpoint.self, from: $0) }) else { return }
+        ep.host = h
+        if let d = try? JSONEncoder().encode(ep) { try? store.setKV("pair.endpoint", String(decoding: d, as: UTF8.self)); savedHost = h }
     }
 
     private func listen() {
@@ -207,6 +245,8 @@ final class AppModel {
             syncState = await engine.state
             pendingCount = await engine.pendingCount()
             failed = await engine.failedItems()
+            blocked = await engine.blockedItems()
+            rememberHost()
         }
     }
 
@@ -219,6 +259,7 @@ final class AppModel {
 
     func checkRecovery() async {
         guard let store, !recorder.isActive else { return }
+        pruneRecordings()
         recovery = await RecoveryCheck.scan(dir: paths.recordings, discardedDir: paths.discarded, store: store) { [weak self] in
             try await self?.enqueueItem($0)
         }
@@ -271,5 +312,44 @@ final class AppModel {
     }
 
     func retryFailed(_ seq: Int) async { await engine?.retry(seq: seq); await refresh() }
-    func discardFailed(_ seq: Int) async { await engine?.discard(seq: seq); await refresh() }
+    /// Discarding an upload never destroys the file: it moves to Exports/unsent/ (visible in Files) and the
+    /// pending local row goes away so it doesn't show "รอส่ง" forever.
+    func discardFailed(_ seq: Int) async {
+        if let row = failed.first(where: { $0.seq == seq }) { keepUnsent(row.item) }
+        await engine?.discard(seq: seq)
+        await refresh()
+    }
+
+    private func keepUnsent(_ item: OutboxItem) {
+        let fm = FileManager.default
+        func move(_ rel: String) {
+            let src = paths.root.appendingPathComponent(rel)
+            guard fm.fileExists(atPath: src.path) else { return }
+            try? fm.createDirectory(at: paths.unsent, withIntermediateDirectories: true)
+            var dest = paths.unsent.appendingPathComponent(src.lastPathComponent)
+            if fm.fileExists(atPath: dest.path) { dest = paths.unsent.appendingPathComponent("\(Int(Date().timeIntervalSince1970))-\(src.lastPathComponent)") }
+            try? fm.moveItem(at: src, to: dest)
+        }
+        switch item {
+        case let .uploadDocument(id, _, _, file):
+            move(file); try? store?.deleteDocument(id: id)
+        case let .uploadRecording(jobId, _, _, _, _, _, _, file):
+            move(file); move("Recordings/\(jobId).json"); try? store?.deleteJob(id: jobId)
+        default: break
+        }
+    }
+
+    // MARK: Housekeeping
+
+    /// Deletes a recording's audio 14 days after its job finished on the Mac (kept while not done).
+    func pruneRecordings() {
+        guard let store else { return }
+        let fm = FileManager.default
+        for f in (try? fm.contentsOfDirectory(at: paths.recordings, includingPropertiesForKeys: nil)) ?? [] where f.pathExtension == "json" {
+            guard let d = try? Data(contentsOf: f), let m = try? JSONDecoder().decode(RecordingMeta.self, from: d), m.state == "queued",
+                  let job = try? store.job(id: m.jobId), !job.pending, job.status == "done",
+                  let started = ISO8601DateFormatter().date(from: m.startedAt), Date().timeIntervalSince(started) > 14 * 86400 else { continue }
+            try? fm.removeItem(at: RecordingMeta.audioURL(paths.recordings, m.jobId))
+        }
+    }
 }

@@ -46,6 +46,6 @@ struct LectureSumApp: App {
             }
             .task { await model.checkRecovery() }
         }
-        .onChange(of: phase, initial: true) { _, new in model.setActive(new == .active) }
+        .onChange(of: phase, initial: true) { _, new in if new == .active { model.setActive(true) } else if new == .background { model.setActive(false) } }
     }
 }

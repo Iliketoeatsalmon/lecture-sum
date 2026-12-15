@@ -25,8 +25,8 @@
 			<key>LSItemContentTypes</key><array><string>com.adobe.pdf</string></array>
 		</dict>
 	</array>
-	<key>LSSupportsOpeningDocumentsInPlace</key><false/>
-	<key>UIFileSharingEnabled</key><false/>
+	<key>LSSupportsOpeningDocumentsInPlace</key><true/>
+	<key>UIFileSharingEnabled</key><true/>
 	<key>UILaunchScreen</key><dict/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>

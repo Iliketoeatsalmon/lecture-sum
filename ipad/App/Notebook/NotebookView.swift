@@ -79,8 +79,16 @@ struct NotebookView: View {
             do { try await engine.downloadPDF(docId: docId, to: pdfURL) } catch { self.error = AppModel.message(for: error); return }
         }
         guard let d = PDFDocument(url: pdfURL) else {
-            try? FileManager.default.removeItem(at: pdfURL)
-            error = "ไฟล์ PDF เสีย — กดลองใหม่เพื่อโหลดอีกครั้ง"; return
+            // A pending import is the only copy: never delete it, move it aside (Files > Exports/unsent).
+            if (try? store.document(id: docId))?.pending == true {
+                try? FileManager.default.createDirectory(at: model.paths.unsent, withIntermediateDirectories: true)
+                try? FileManager.default.moveItem(at: pdfURL, to: model.paths.unsent.appendingPathComponent("\(docId)-เสีย.pdf"))
+                error = "ไฟล์ PDF ที่นำเข้าเสีย — เก็บไว้ที่ ไฟล์ > Lecture Sum > Exports > unsent"
+            } else {
+                try? FileManager.default.removeItem(at: pdfURL)
+                error = "ไฟล์ PDF เสีย — กดลองใหม่เพื่อโหลดอีกครั้ง"
+            }
+            return
         }
         let c = InkController(docId: docId, store: store, engine: engine)
         c.pageCount = d.pageCount

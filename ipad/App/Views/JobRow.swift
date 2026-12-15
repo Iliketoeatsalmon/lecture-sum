@@ -50,6 +50,7 @@ struct JobDetailView: View {
     var body: some View {
         VStack(spacing: 0) {
             if let job {
+                LocalPlaybackButton(url: RecordingMeta.audioURL(model.paths.recordings, jobId))
                 Picker("", selection: $tab) {
                     Text("สรุป").tag(0)
                     Text("ทรานสคริปต์").tag(1)

@@ -23,6 +23,7 @@ struct RootSplitView: View {
                 }
             }
             .navigationTitle("Lecture Sum")
+            .safeAreaInset(edge: .top, spacing: 0) { expiryBanner }
             .safeAreaInset(edge: .bottom) { statusBar }
         } detail: {
             if let id = model.selectedCourseId, let c = model.courses.first(where: { $0.id == id }) {
@@ -40,6 +41,18 @@ struct RootSplitView: View {
             Button("ตกลง", role: .cancel) {}
         } message: { Text(model.actionError ?? "") }
         .sheet(isPresented: $showSettings) { SettingsView() }
+    }
+
+    @ViewBuilder private var expiryBanner: some View {
+        if model.expiryWarning, let exp = model.profileExpiry {
+            Button { showSettings = true } label: {
+                Label("แอปจะหมดอายุ — \(ProvisionInfo.remainingText(exp)) ต่อ iPad กับ Mac แล้วรัน ipad/install.sh ติดตั้งทับ (ห้ามลบแอป)",
+                      systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote).foregroundStyle(.white).multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                    .background(.red)
+            }.buttonStyle(.plain)
+        }
     }
 
     private var statusBar: some View {

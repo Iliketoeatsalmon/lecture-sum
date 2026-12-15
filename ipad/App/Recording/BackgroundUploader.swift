@@ -11,7 +11,9 @@ final class URLSessionUploader: NSObject, BackgroundUploader, URLSessionDataDele
     private var transport: Transport?
     private let tokens = KeychainTokenStore()
     private var pinning = PinningDelegate(fp: "")
-    private var waiting: [Int: CheckedContinuation<Void, Error>] = [:]
+    private var failures: [String: Error] = [:]
+    private var unreported: [String] = []
+    private var _onCompleted: (@Sendable (String) -> Void)?
     private var bodies: [Int: Data] = [:]
     private var temps: [Int: URL] = [:]
     private var requested: [Int: Int] = [:]
@@ -48,21 +50,34 @@ final class URLSessionUploader: NSObject, BackgroundUploader, URLSessionDataDele
         start()
     }
 
+    /// Called on the main queue when a background upload task ends (success or not); replays completions that
+    /// happened before the handler existed (app relaunched for background events).
+    func setOnCompleted(_ h: (@Sendable (String) -> Void)?) {
+        let replay: [String] = lock.withLock { _onCompleted = h; defer { unreported = [] }; return h == nil ? [] : unreported }
+        if let h { for id in replay { DispatchQueue.main.async { h(id) } } }
+    }
+
     func setEventsCompletion(_ h: @escaping () -> Void) { lock.lock(); eventsDone = h; lock.unlock(); start() }
 
     // MARK: BackgroundUploader
 
+    /// Starts the background transfer and returns immediately by throwing `UploadError.inFlight`, so the push lane keeps
+    /// moving (ink, other items). Completion calls `onCompleted(uploadId)`; a failed transfer's error is replayed once
+    /// from the next `upload()` for the same id (a 409 offset mismatch is not recorded: the next pass re-reads the offset).
     func upload(file: URL, uploadId: String, offset: Int) async throws {
+        if let e = lock.withLock({ failures.removeValue(forKey: uploadId) }) { throw e }
         let t = lock.withLock { transport }
         guard let t else { throw SyncError.noHost }
         guard let token = tokens.load() else { throw SyncError.unauthorized }
         let url = try await t.uploadURL(path: "/uploads/\(uploadId)?offset=\(offset)")
-        // A background task for this upload id may already be running (e.g. before a relaunch): don't double-send.
-        guard lock.withLock({ inFlight.insert(uploadId).inserted }) else { throw UploadError.busy(offset) }
+        // A task for this upload id may already be running (e.g. started before a relaunch): don't double-send.
+        guard lock.withLock({ inFlight.insert(uploadId).inserted }) else { throw UploadError.inFlight }
         var started = false
         defer { if !started { lock.withLock { _ = inFlight.remove(uploadId) } } }
-        let running = await session.allTasks.contains { $0.taskDescription == uploadId && $0.state == .running }
-        if running { throw UploadError.busy(offset) }
+        if await session.allTasks.contains(where: { $0.taskDescription == uploadId && $0.state == .running }) {
+            started = true   // keep the id in `inFlight` until that task completes
+            throw UploadError.inFlight
+        }
         var src = file, temp: URL?
         if offset > 0 {
             let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("slice-\(UUID().uuidString)")
@@ -75,30 +90,13 @@ final class URLSessionUploader: NSObject, BackgroundUploader, URLSessionDataDele
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         let task = session.uploadTask(with: req, fromFile: src)
         task.taskDescription = uploadId
-        let tid = task.taskIdentifier
+        lock.withLock {
+            requested[task.taskIdentifier] = offset
+            if let temp { temps[task.taskIdentifier] = temp }
+        }
         started = true
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
-                lock.withLock {
-                    waiting[tid] = c
-                    requested[tid] = offset
-                    if let temp { temps[tid] = temp }
-                }
-                if Task.isCancelled {
-                    if let temp { try? FileManager.default.removeItem(at: temp) }
-                    lock.withLock { temps[tid] = nil; _ = inFlight.remove(uploadId) }
-                    cancelWaiter(tid); return
-                }   // the background task is never started
-                task.resume()
-            }
-        } onCancel: { [self] in cancelWaiter(tid) }
-    }
-
-    /// Caller was cancelled: release the awaiting caller only. A started background task keeps running; the next
-    /// push pass re-reads the server offset.
-    private func cancelWaiter(_ tid: Int) {
-        let c = lock.withLock { waiting.removeValue(forKey: tid) }
-        c?.resume(throwing: CancellationError())
+        task.resume()
+        throw UploadError.inFlight
     }
 
     // MARK: Delegate
@@ -121,25 +119,30 @@ final class URLSessionUploader: NSObject, BackgroundUploader, URLSessionDataDele
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         let id = task.taskIdentifier
         lock.lock()
-        let c = waiting.removeValue(forKey: id), body = bodies.removeValue(forKey: id) ?? Data()
-        if let d = task.taskDescription { _ = inFlight.remove(d) }
+        let body = bodies.removeValue(forKey: id) ?? Data()
+        let uploadId = task.taskDescription
+        if let d = uploadId { _ = inFlight.remove(d) }
         let temp = temps.removeValue(forKey: id), req = requested.removeValue(forKey: id) ?? 0, pinFailed = pinning.takePinFailure()
         lock.unlock()
         if let temp { try? FileManager.default.removeItem(at: temp) }
-        // No continuation = app was relaunched; the next push pass re-checks the server offset.
-        guard let c else { return }
+        guard let uploadId else { return }
+        var failure: Error?
         if let error {
-            c.resume(throwing: pinFailed ? SyncError.fingerprintMismatch : error)
-            return
+            if (error as? URLError)?.code != .cancelled { failure = pinFailed ? SyncError.fingerprintMismatch : error }
+        } else {
+            switch (task.response as? HTTPURLResponse)?.statusCode ?? 0 {
+            case 200..<300: break
+            case 409: _ = UploadError.conflict(body: body, requested: req)   // next pass re-reads the offset
+            case 401: failure = SyncError.unauthorized
+            case let st: failure = UploadError.http(st)
+            }
         }
-        let st = (task.response as? HTTPURLResponse)?.statusCode ?? 0
-        switch st {
-        case 200..<300: c.resume()
-        case 409:
-            c.resume(throwing: UploadError.conflict(body: body, requested: req))
-        case 401: c.resume(throwing: SyncError.unauthorized)
-        default: c.resume(throwing: UploadError.http(st))
+        let h: (@Sendable (String) -> Void)? = lock.withLock {
+            if let failure { failures[uploadId] = failure }
+            if _onCompleted == nil { unreported.append(uploadId) }
+            return _onCompleted
         }
+        if let h { DispatchQueue.main.async { h(uploadId) } }
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {

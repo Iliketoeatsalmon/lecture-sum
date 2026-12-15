@@ -19,7 +19,8 @@ final class Recorder {
     private var enqueue: (@MainActor (OutboxItem) async throws -> Void)?
     private var meta: RecordingMeta?
     private var writer: RecordingWriter?
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
+    private var watchdog: Task<Void, Never>?
     private var autoPaused = false
     private var observers: [NSObjectProtocol] = []
 
@@ -33,6 +34,10 @@ final class Recorder {
 
     func start(courseId: String, title: String) async {
         guard state == .idle, let dir else { return }
+        guard store != nil else {
+            error = "ฐานข้อมูลในเครื่องยังไม่พร้อม — เริ่มอัดไม่ได้ (ปิดแอปแล้วเปิดใหม่)"
+            return
+        }
         state = .starting
         guard await AVAudioApplication.requestRecordPermission() else {
             state = .idle
@@ -44,6 +49,7 @@ final class Recorder {
             let s = AVAudioSession.sharedInstance()
             try s.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .defaultToSpeaker])
             try s.setActive(true)
+            Self.preferBuiltInMic()
             let w = try RecordingWriter(url: RecordingMeta.audioURL(dir, id), onMeter: { [weak self] lv, secs in
                 Task { @MainActor in self?.level = lv; self?.elapsed = secs }
             }, onError: { [weak self] msg in
@@ -67,6 +73,12 @@ final class Recorder {
         self.title = title; pins = []; elapsed = 0; level = 0; autoPaused = false
         state = .recording
         observe()
+    }
+
+    /// AirPods/Bluetooth HFP would record at 16 kHz: keep the built-in mic as the input.
+    nonisolated private static func preferBuiltInMic() {
+        let s = AVAudioSession.sharedInstance()
+        if let mic = s.availableInputs?.first(where: { $0.portType == .builtInMic }) { try? s.setPreferredInput(mic) }
     }
 
     nonisolated private static func installTap(_ node: AVAudioInputNode, writer: RecordingWriter) {
@@ -111,7 +123,9 @@ final class Recorder {
 
     func addPin(label: String) {
         guard state == .recording || state == .paused, let writer else { return }
-        let l = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard pins.count < 500 else { error = "ปักหมุดได้สูงสุด 500 จุดต่อคลาส"; return }
+        let raw = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let l = String(String.UnicodeScalarView(raw.unicodeScalars.prefix(200)))   // server rejects > 200 code points
         pins.append(Pin(t: (writer.seconds * 10).rounded() / 10, label: l.isEmpty ? "ช่วงสำคัญ" : l))
         meta?.pins = pins
         saveMeta()
@@ -194,11 +208,53 @@ final class Recorder {
         observers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.configChanged() }
         })
+        observers.append(nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.mediaServicesReset() }
+        })
+        startWatchdog()
     }
 
     private func removeObservers() {
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
+        watchdog?.cancel(); watchdog = nil
+    }
+
+    /// The audio daemon restarted: the old engine is dead while `state` still says recording. Rebuild it.
+    private func mediaServicesReset() {
+        guard state == .recording || state == .paused, writer != nil else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        engine = AVAudioEngine()
+        let s = AVAudioSession.sharedInstance()
+        try? s.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP, .defaultToSpeaker])
+        try? s.setActive(true)
+        Self.preferBuiltInMic()
+        observe()   // re-registers against the new engine (and restarts the watchdog)
+        if state == .recording {
+            if restartEngine() { error = "ระบบเสียงรีสตาร์ท — เริ่มอัดต่อให้แล้ว" }
+            else if state == .recording { setPaused(true) }
+        }
+    }
+
+    /// Every 2 s: if the recorded timeline has not advanced for > 3 s while .recording, the engine silently died.
+    private func startWatchdog() {
+        watchdog?.cancel()
+        var last = writer?.seconds ?? 0
+        var lastAdvance = Date()
+        watchdog = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, !Task.isCancelled, self.state == .recording, let w = self.writer else { last = self?.writer?.seconds ?? last; lastAdvance = Date(); continue }
+                let now = w.seconds
+                if now > last + 0.01 { last = now; lastAdvance = Date(); continue }
+                if Date().timeIntervalSince(lastAdvance) > 3 {
+                    lastAdvance = Date()
+                    Self.preferBuiltInMic()
+                    if self.restartEngine() { self.error = "เสียงหยุดไหลชั่วคราว — เริ่มไมโครโฟนใหม่ให้แล้ว" }
+                }
+            }
+        }
     }
 
     private func interruption(_ type: AVAudioSession.InterruptionType?, _ opts: AVAudioSession.InterruptionOptions) {
@@ -206,13 +262,18 @@ final class Recorder {
         case .began:
             if state == .recording { autoPaused = true; setPaused(true) }
         case .ended:
-            if autoPaused, opts.contains(.shouldResume) { resume() }
+            // Try to resume even without .shouldResume; if that fails we stay paused and say so (red bar).
+            if autoPaused {
+                resume()
+                if state == .paused, error == nil { error = "การอัดหยุดชั่วคราวอยู่ — กด 'อัดต่อ' เพื่อเริ่มใหม่" }
+            }
         default: break
         }
     }
 
     /// Headphones unplugged etc.: keep recording with whatever input is current.
     private func configChanged() {
+        Self.preferBuiltInMic()
         if state == .recording { restartEngine() }
     }
 

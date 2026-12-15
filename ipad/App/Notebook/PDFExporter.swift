@@ -18,8 +18,8 @@ enum PDFExporter {
         let first = displaySize(source.page(at: 0)!)
         let renderer = UIGraphicsPDFRenderer(bounds: CGRect(origin: .zero, size: first))
         try renderer.writePDF(to: url) { ctx in
-            for i in 0..<source.pageCount {
-                guard let page = source.page(at: i) else { continue }
+            for i in 0..<source.pageCount { autoreleasepool {
+                guard let page = source.page(at: i) else { return }
                 let size = displaySize(page)
                 let rect = CGRect(origin: .zero, size: size)
                 ctx.beginPage(withBounds: rect, pageInfo: [:])
@@ -33,9 +33,9 @@ enum PDFExporter {
                     cg.restoreGState()
                 }
                 if let d = drawings[i + 1], !d.strokes.isEmpty {
-                    d.image(from: rect, scale: 3).draw(in: rect)
+                    d.image(from: rect, scale: 2).draw(in: rect)
                 }
-            }
+            } }
         }
     }
 }

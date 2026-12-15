@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirm = false
     @State private var testing = false
+    @State private var discarding: OutboxRow?
 
     var body: some View {
         NavigationStack {
@@ -25,10 +26,15 @@ struct SettingsView: View {
                                 if let e = r.lastError { Text(e).font(.caption).foregroundStyle(.secondary) }
                                 HStack {
                                     Button("ลองใหม่") { Task { await model.retryFailed(r.seq) } }
-                                    Button("ทิ้ง", role: .destructive) { Task { await model.discardFailed(r.seq) } }
+                                    Button("ทิ้ง", role: .destructive) { discarding = r }
                                 }.buttonStyle(.bordered)
                             }
                         }
+                    }
+                }
+                if !model.blocked.isEmpty {
+                    Section("รอวิชา (ส่งไม่สำเร็จ)") {
+                        ForEach(model.blocked, id: \.seq) { Text(label($0.item)) }
                     }
                 }
                 Section {
@@ -36,12 +42,23 @@ struct SettingsView: View {
                 } footer: { Text("ข้อมูลในเครื่องจะยังอยู่ แต่จะซิงก์กับ Mac ไม่ได้จนกว่าจะจับคู่ใหม่") }
                 Section("เกี่ยวกับ") {
                     LabeledContent("เวอร์ชัน", value: version)
-                    Text("แอปที่ติดตั้งด้วย Apple ID ฟรีจะหมดอายุทุก 7 วัน — ต่อ iPad เข้ากับ Mac แล้วติดตั้งซ้ำจาก Xcode (กด Run) ข้อมูลในแอปจะไม่หาย")
+                    if let exp = model.profileExpiry {
+                        LabeledContent("แอปหมดอายุ", value: "\(exp.formatted(date: .abbreviated, time: .shortened)) (\(ProvisionInfo.remainingText(exp)))")
+                            .foregroundStyle(model.expiryWarning ? .red : .primary)
+                    }
+                    Text("แอปที่ติดตั้งด้วย Apple ID ฟรีจะหมดอายุทุก 7 วัน — ต่อ iPad เข้ากับ Mac แล้วรัน ipad/install.sh เพื่อติดตั้งทับ (ห้ามลบแอป ข้อมูลในแอปจะไม่หาย)")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("ตั้งค่า")
             .toolbar { Button("เสร็จ") { dismiss() } }
+            .confirmationDialog("ทิ้งงานนี้?", isPresented: Binding(get: { discarding != nil }, set: { if !$0 { discarding = nil } }),
+                                titleVisibility: .visible, presenting: discarding) { r in
+                Button("ทิ้ง", role: .destructive) { Task { await model.discardFailed(r.seq) } }
+                Button("ยกเลิก", role: .cancel) {}
+            } message: { r in
+                Text(isUpload(r.item) ? "ไฟล์จะถูกย้ายไปเก็บที่ ไฟล์ > Lecture Sum > Exports > unsent (ไม่ถูกลบ)" : "รายการนี้จะถูกลบออกจากคิว")
+            }
             .confirmationDialog("เลิกจับคู่กับ Mac นี้?", isPresented: $confirm, titleVisibility: .visible) {
                 Button("เลิกจับคู่", role: .destructive) { model.unpair(); dismiss() }
                 Button("ยกเลิก", role: .cancel) {}
@@ -56,6 +73,9 @@ struct SettingsView: View {
     private var version: String {
         let i = Bundle.main.infoDictionary
         return "\(i?["CFBundleShortVersionString"] as? String ?? "?") (\(i?["CFBundleVersion"] as? String ?? "?"))"
+    }
+    private func isUpload(_ i: OutboxItem) -> Bool {
+        switch i { case .uploadDocument, .uploadRecording: true; default: false }
     }
     private func label(_ i: OutboxItem) -> String {
         switch i {

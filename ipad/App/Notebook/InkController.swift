@@ -117,7 +117,7 @@ final class InkController: NSObject, PKCanvasViewDelegate {
 
     /// Synchronous local write (never depends on the canvas still being tracked); only the enqueue is async.
     private func writeLocal(page: Int, canvas: PKCanvasView) -> Bool {
-        let row = InkPage(docId: docId, page: page, data: canvas.drawing.dataRepresentation(),
+        let row = InkPage(docId: store.resolveDocument(docId), page: page, data: canvas.drawing.dataRepresentation(),
                           updatedAt: NotebookHelpers.isoNow(), dirty: true)
         do { try store.putInk(row); return true } catch {
             lastError = "บันทึกลายมือไม่สำเร็จ: \(error.localizedDescription)"; return false
@@ -126,7 +126,7 @@ final class InkController: NSObject, PKCanvasViewDelegate {
 
     private func commit(page: Int, canvas: PKCanvasView) async {
         guard writeLocal(page: page, canvas: canvas) else { return }
-        do { try await engine.enqueue(.putInk(docId: docId, page: page)) } catch { lastError = "ส่งลายมือไม่สำเร็จ: \(error.localizedDescription)" }
+        do { try await engine.enqueue(.putInk(docId: store.resolveDocument(docId), page: page)) } catch { lastError = "ส่งลายมือไม่สำเร็จ: \(error.localizedDescription)" }
     }
 
     /// Cancel the debounce and save now. Local write is synchronous; enqueue runs under a background task.
@@ -137,7 +137,7 @@ final class InkController: NSObject, PKCanvasViewDelegate {
         let app = UIApplication.shared
         let box = BGBox()
         box.id = app.beginBackgroundTask { app.endBackgroundTask(box.id) }
-        let (docId, engine) = (docId, engine)
+        let (docId, engine) = (store.resolveDocument(docId), engine)
         Task {
             do { try await engine.enqueue(.putInk(docId: docId, page: page)) }
             catch { lastError = "ส่งลายมือไม่สำเร็จ: \(error.localizedDescription)" }
