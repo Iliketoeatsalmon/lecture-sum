@@ -64,7 +64,7 @@ public struct ForegroundUploader: BackgroundUploader {
         }
     }
 
-    static func writeSlice(from file: URL, offset: Int, to dest: URL) throws {
+    public static func writeSlice(from file: URL, offset: Int, to dest: URL) throws {
         let inp = try FileHandle(forReadingFrom: file)
         defer { try? inp.close() }
         FileManager.default.createFile(atPath: dest.path, contents: nil)

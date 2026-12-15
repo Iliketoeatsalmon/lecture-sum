@@ -53,6 +53,12 @@ public actor Transport {
     public func setPreferredHost(_ h: String?) { preferred = h; verified = false }
     public func currentEndpoint() -> Endpoint { endpoint }
 
+    /// Full URL under `/sync/v1` on the currently selected host (used by the background uploader).
+    public func currentURL(path: String) throws -> URL {
+        guard let h = endpoint.host ?? endpoint.hosts.first else { throw SyncError.noHost }
+        return try url(h, path)
+    }
+
     private func url(_ host: String, _ path: String) throws -> URL {
         var h = host
         // A zone id is only meaningful on IPv6 link-local; strip it from IPv4 literals / names.

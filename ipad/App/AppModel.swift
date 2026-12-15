@@ -20,6 +20,9 @@ final class AppModel {
     var startupError: String?
     var actionError: String?
     var preferredHost: String?
+    var showRecorder = false
+    var recovery: [RecoveryCandidate] = []
+    let recorder = Recorder()
 
     let paths: Paths
     private(set) var store: LocalStore?
@@ -37,6 +40,7 @@ final class AppModel {
         var pdf: URL { root.appendingPathComponent("PDF", isDirectory: true) }
         var recordings: URL { root.appendingPathComponent("Recordings", isDirectory: true) }
         var exports: URL { root.appendingPathComponent("Exports", isDirectory: true) }
+        var discarded: URL { exports.appendingPathComponent("discarded", isDirectory: true) }
         var conflicts: URL { root.appendingPathComponent("conflicts", isDirectory: true) }
         var orphanInk: URL { root.appendingPathComponent("orphan-ink", isDirectory: true) }
     }
@@ -54,6 +58,7 @@ final class AppModel {
             startupError = "เปิดฐานข้อมูลในเครื่องไม่ได้: \(error.localizedDescription)"
         }
         reloadCourses()
+        recorder.configure(dir: paths.recordings, store: store) { [weak self] item in try await self?.enqueueItem(item) }
         if let ep = loadEndpoint(), tokens.load() != nil { activate(ep) }
         #if DEBUG
         // Test seam (DEBUG only, never in Release): if the launch environment has LS_DEBUG_PAIR_PAYLOAD
@@ -112,8 +117,9 @@ final class AppModel {
         guard let store else { return }
         let t = Transport(endpoint: ep, tokens: tokens)
         transport = t
+        URLSessionUploader.shared.attach(transport: t, fp: ep.fp)
         engine = SyncEngine(store: store, transport: t, pdfDir: paths.pdf, orphanInkDir: paths.orphanInk,
-                            containerDir: paths.root)
+                            containerDir: paths.root, uploader: URLSessionUploader.shared)
         pairedFp = ep.fp
         preferredHost = ep.host
         isPaired = true
@@ -129,6 +135,7 @@ final class AppModel {
         let t = transport
         Task { await t?.close() }
         transport = nil; engine = nil
+        URLSessionUploader.shared.attach(transport: nil, fp: nil)
         isPaired = false; pairedFp = nil; syncState = .unpaired
         pairingError = nil
     }
@@ -198,6 +205,33 @@ final class AppModel {
             pendingCount = await engine.pendingCount()
             failed = await engine.failedItems()
         }
+    }
+
+    // MARK: Recording
+
+    /// Queues via the engine when paired (wakes push); otherwise straight into the persistent outbox.
+    func enqueueItem(_ item: OutboxItem) async throws {
+        if let engine { try await engine.enqueue(item) } else { _ = try store?.enqueueOutbox(item) }
+    }
+
+    func checkRecovery() async {
+        guard let store, !recorder.isActive else { return }
+        recovery = await RecoveryCheck.scan(dir: paths.recordings, discardedDir: paths.discarded, store: store) { [weak self] in
+            try await self?.enqueueItem($0)
+        }
+        await refresh()
+    }
+
+    func recover(_ c: RecoveryCandidate, keep: Bool) async {
+        recovery.removeAll { $0.id == c.id }
+        guard let store else { return }
+        if keep {
+            do { try await RecoveryCheck.recover(c, dir: paths.recordings, store: store) { [weak self] in try await self?.enqueueItem($0) } }
+            catch { actionError = "กู้คืนไม่สำเร็จ: \(error.localizedDescription)" }
+        } else {
+            RecoveryCheck.discard(c, dir: paths.recordings, discardedDir: paths.discarded)
+        }
+        await refresh()
     }
 
     // MARK: Actions

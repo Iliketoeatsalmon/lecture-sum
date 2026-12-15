@@ -38,7 +38,7 @@ struct CourseView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button {} label: { Image(systemName: "record.circle") }.disabled(true)
+                Button { model.showRecorder = true } label: { Image(systemName: "record.circle") }
                 Button {} label: { Image(systemName: "doc.badge.plus") }.disabled(true)
                 Text("เร็วๆ นี้").font(.caption).foregroundStyle(.secondary)
             }
