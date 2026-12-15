@@ -46,6 +46,10 @@ lecture-sum <ไฟล์เสียง> [--type lecture|meeting|memo] [--cours
 lecture-sum app   # เปิดหน้าต่างแอป
 ```
 
+## แอป iPad
+
+อ่านโน้ตและฟังเสียงบน iPad ได้ ติดตั้งผ่าน Xcode ด้วย Apple ID ฟรี (ต่ออายุทุก 7 วัน) ดูขั้นตอนที่ [ipad/README.md](ipad/README.md)
+
 ## ความเป็นส่วนตัว
 
 ไฟล์เสียงอยู่ในเครื่องคุณเท่านั้น ส่งแค่ข้อความถอดเสียงให้ Claude ผ่าน Claude Code ของคุณเอง

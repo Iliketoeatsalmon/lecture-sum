@@ -1,6 +1,7 @@
 """Main-API (127.0.0.1) controls for the iPad sync server."""
 from __future__ import annotations
 
+import io
 import json
 
 import segno
@@ -41,7 +42,12 @@ def make_router(sync) -> APIRouter:
         hs = sorted(st["hosts"], key=lambda h: _ORDER.get(h["kind"], 9))
         payload = json.dumps({"v": 1, "hosts": [h["host"] for h in hs], "port": st["port"],
                               "fp": st["fp"], "code": code}, separators=(",", ":"))
-        svg = segno.make(payload, error="m").svg_inline(scale=5, dark="#000", light="#fff", border=2)
+        # Namespaced SVG with a viewBox: svg_inline() omits xmlns, so a DOMParser
+        # (image/svg+xml) result is not an SVG element and renders blank.
+        buf = io.BytesIO()
+        segno.make(payload, error="m").save(buf, kind="svg", xmldecl=False, svgns=True, omitsize=True,
+                                           scale=5, dark="#000", light="#fff", border=2)
+        svg = buf.getvalue().decode()
         return {"code": code, "expires_at": exp, "payload": payload, "qr_svg": svg}
 
     @r.get("/devices")
