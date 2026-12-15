@@ -6,6 +6,7 @@ public actor Transport {
     private let session: URLSession
     private let ownsSession: Bool
     private var preferred: String?
+    private var verified = false
 
     public init(endpoint: Endpoint, tokens: TokenStore, session: URLSession? = nil) {
         self.endpoint = endpoint
@@ -49,7 +50,7 @@ public actor Transport {
         }
     }
 
-    public func setPreferredHost(_ h: String?) { preferred = h }
+    public func setPreferredHost(_ h: String?) { preferred = h; verified = false }
     public func currentEndpoint() -> Endpoint { endpoint }
 
     private func url(_ host: String, _ path: String) throws -> URL {
@@ -102,6 +103,13 @@ public actor Transport {
         return h
     }
 
+    /// Short hello probe: true when the host answers with a matching fingerprint; fingerprint mismatch propagates.
+    private func probe(_ h: String) async throws -> Bool {
+        do { _ = try await hello(host: h); return true }
+        catch SyncError.fingerprintMismatch { throw SyncError.fingerprintMismatch }
+        catch { return false }
+    }
+
     public func selectHost() async throws -> String {
         for h in orderedHosts() {
             do {
@@ -119,21 +127,22 @@ public actor Transport {
     public func request(_ method: String, _ path: String, body: Data? = nil, headers: [String: String] = [:],
                         timeout: TimeInterval = 60) async throws -> (Int, Data, [String: String]) {
         var last: Error = SyncError.noHost
-        let hosts = orderedHosts()
-        for (i, h) in hosts.enumerated() {
-            // A dead earlier host must not eat the whole timeout: cap it so fallback happens promptly.
-            let t = i < hosts.count - 1 ? min(timeout, 8) : timeout
+        for h in orderedHosts() {
+            // Probing (short hello) is separate from the real request, which keeps its own full timeout
+            // (long-polls legitimately take wait+15 s). Only a host not yet known healthy gets probed first.
+            if !(verified && h == preferred), try await !probe(h) { continue }
             do {
-                let r = try await send(host: h, method: method, path: path, body: body, headers: headers, timeout: t, auth: true)
-                preferred = h; endpoint.host = h
+                let r = try await send(host: h, method: method, path: path, body: body, headers: headers, timeout: timeout, auth: true)
+                preferred = h; endpoint.host = h; verified = true
                 return r
             } catch let e as URLError {
                 if e.code == .cancelled { throw e }
-                last = e   // any transport-level error (incl. timeout): try the next host
-                continue
+                verified = false
+                // A timeout only kills the host if a fresh hello also fails (long-poll timeouts are not failures).
+                if e.code == .timedOut, try await probe(h) { verified = true; throw e }
+                last = e
             } catch SyncError.badPayload {
-                last = SyncError.badPayload   // unusable host string (e.g. invalid URL): try the next host
-                continue
+                last = SyncError.badPayload
             }
         }
         if last is URLError { throw SyncError.noHost }

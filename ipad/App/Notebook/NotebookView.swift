@@ -129,9 +129,11 @@ struct PDFNotebookView: UIViewRepresentable {
         v.autoScales = true
         v.pageShadowsEnabled = true
         v.backgroundColor = .secondarySystemBackground
+        v.isInMarkupMode = true   // PDFKit only delivers touches to page overlay views in markup mode
         v.pageOverlayViewProvider = context.coordinator.provider
         v.document = document
         ink.pdfView = v
+        ink.currentPage = max(1, min(startPage, document.pageCount))
         if let p = document.page(at: max(0, min(startPage, document.pageCount) - 1)) { v.go(to: p) }
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.pageChanged(_:)),
                                                name: .PDFViewPageChanged, object: v)
@@ -140,6 +142,7 @@ struct PDFNotebookView: UIViewRepresentable {
     }
 
     func updateUIView(_ v: PDFView, context: Context) {
+        if !v.isInMarkupMode { v.isInMarkupMode = true }
         if let n = jump, let p = document.page(at: n - 1) {
             v.go(to: p)
             DispatchQueue.main.async { jump = nil }
@@ -151,7 +154,10 @@ struct PDFNotebookView: UIViewRepresentable {
         let provider: PageOverlayProvider
         init(ink: InkController) { self.ink = ink; provider = PageOverlayProvider(ink: ink) }
         @objc func pageChanged(_ n: Notification) {
-            guard let v = n.object as? PDFView, let p = v.currentPage, let d = v.document else { return }
+            guard let v = n.object as? PDFView, let d = v.document else { return }
+            // Page under the top edge of the viewport (currentPage can report the next page while page 1 is still on screen).
+            let top = CGPoint(x: v.bounds.midX, y: v.safeAreaInsets.top + 8)
+            guard let p = v.page(for: top, nearest: true) ?? v.currentPage else { return }
             ink.currentPage = d.index(for: p) + 1
             ink.showPicker()
         }
