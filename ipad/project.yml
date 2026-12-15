@@ -1,0 +1,33 @@
+name: LectureSum
+options:
+  bundleIdPrefix: local.lecturesum
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+packages:
+  LectureSumKit:
+    path: LectureSumKit
+targets:
+  LectureSum:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: ../lecturesum/web/markdown.js
+        buildPhase: resources
+      - path: ../lecturesum/web/vendor/marked.min.js
+        buildPhase: resources
+    dependencies:
+      - package: LectureSumKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ${LS_BUNDLE_ID}
+        DEVELOPMENT_TEAM: ${LS_TEAM}
+        TARGETED_DEVICE_FAMILY: 2
+        SWIFT_VERSION: 6.0
+        INFOPLIST_FILE: App/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: NO
+        MARKETING_VERSION: 0.1.0
+        CURRENT_PROJECT_VERSION: 1

@@ -1,6 +1,4 @@
-.local.env
 *.xcodeproj
 build/
-.build/
 DerivedData/
-.swiftpm/
+.build/
