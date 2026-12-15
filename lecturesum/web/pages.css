@@ -35,5 +35,5 @@
 .card .toggle{flex-direction:row;align-items:center;gap:8px;font-size:13px;color:var(--ink)}
 .card .mono{font-family:ui-monospace,Menlo,monospace}
 .card .qr{background:#fff;border-radius:12px;padding:6px;display:inline-block;margin-top:10px}
-.card .qr svg{display:block;width:220px;height:220px}
+.card .qr svg{display:block;width:220px;height:220px;stroke-width:1;stroke-linecap:butt;stroke-linejoin:miter;shape-rendering:crispEdges}
 .card .qrcode{font-size:13px;letter-spacing:.06em;margin-top:8px;word-break:break-all;user-select:all}
