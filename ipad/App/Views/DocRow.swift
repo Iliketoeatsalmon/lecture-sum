@@ -32,6 +32,7 @@ struct DocDetailView: View {
     @State private var note: String?
     @State private var loadingPack = false
     @State private var notebookPage: Int?
+    @State private var requestedPage: Int?
     @State private var openNotebook = false
 
     var body: some View {
@@ -56,10 +57,10 @@ struct DocDetailView: View {
             NotebookView(docId: docId, title: doc?.title.isEmpty == false ? doc!.title : (doc?.filename ?? "สไลด์"),
                          startPage: notebookPage ?? 1)
         }
-        .sheet(isPresented: $showPack) {
+        .sheet(isPresented: $showPack, onDismiss: { if let n = requestedPage { requestedPage = nil; notebookPage = n; openNotebook = true } }) {
             NavigationStack {
                 MarkdownView(markdown: doc?.packMd ?? "", mode: .pack, onPage: { n in
-                    showPack = false; notebookPage = n; openNotebook = true
+                    requestedPage = n; showPack = false
                 })
                     .padding()
                     .navigationTitle("ชุดทบทวน")

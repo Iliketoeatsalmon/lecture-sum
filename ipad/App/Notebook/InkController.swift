@@ -15,7 +15,9 @@ final class InkController: NSObject, PKCanvasViewDelegate {
     @ObservationIgnored weak var pdfView: PDFView?
     @ObservationIgnored private var canvases: [Int: PKCanvasView] = [:]
     @ObservationIgnored private var pending: [Int: Task<Void, Never>] = [:]
+    @ObservationIgnored private var pendingId: [Int: UUID] = [:]
     @ObservationIgnored private var lastChange: [Int: Date] = [:]
+    @ObservationIgnored private var isDrawing = Set<Int>()
     @ObservationIgnored private var loading = Set<Int>()
     @ObservationIgnored private let picker = PKToolPicker()
     @ObservationIgnored private var eventTask: Task<Void, Never>?
@@ -31,13 +33,6 @@ final class InkController: NSObject, PKCanvasViewDelegate {
         }
     }
     deinit { eventTask?.cancel() }
-
-    static func isoNow(_ date: Date = Date(), tz: TimeZone = .current) -> String {
-        let f = ISO8601DateFormatter()
-        f.timeZone = tz
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f.string(from: date)
-    }
 
     private var defaultPolicy: PKCanvasViewDrawingPolicy {
         #if targetEnvironment(simulator)
@@ -71,7 +66,7 @@ final class InkController: NSObject, PKCanvasViewDelegate {
     }
 
     func didEndDisplaying(_ c: PKCanvasView, pageNumber: Int) {
-        flush(page: pageNumber)
+        flush(page: pageNumber, canvas: c)
         if canvases[pageNumber] === c { canvases[pageNumber] = nil }
         picker.removeObserver(c)
     }
@@ -95,42 +90,71 @@ final class InkController: NSObject, PKCanvasViewDelegate {
             let page = canvasView.tag
             guard !loading.contains(page) else { return }
             lastChange[page] = Date()
-            schedule(page: page)
+            schedule(page: page, canvas: canvasView)
         }
     }
 
-    private func schedule(page: Int) {
+    nonisolated func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+        MainActor.assumeIsolated { _ = isDrawing.insert(canvasView.tag) }
+    }
+
+    nonisolated func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
+        MainActor.assumeIsolated { _ = isDrawing.remove(canvasView.tag); lastChange[canvasView.tag] = Date() }
+    }
+
+    private func schedule(page: Int, canvas: PKCanvasView) {
         pending[page]?.cancel()
-        pending[page] = Task { [weak self] in
+        let id = UUID()
+        pendingId[page] = id
+        pending[page] = Task { [weak self, weak canvas] in
             try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled else { return }
-            await self?.save(page: page)
+            guard !Task.isCancelled, let self, let canvas else { return }
+            if self.pendingId[page] == id { self.pending[page] = nil; self.pendingId[page] = nil }
+            await self.commit(page: page, canvas: canvas)
         }
     }
 
-    func flushAll() { for p in Array(pending.keys) { flush(page: p) } }
-
-    private func flush(page: Int) {
-        guard let t = pending[page] else { return }
-        t.cancel()
-        Task { await save(page: page) }
+    /// Synchronous local write (never depends on the canvas still being tracked); only the enqueue is async.
+    private func writeLocal(page: Int, canvas: PKCanvasView) -> Bool {
+        let row = InkPage(docId: docId, page: page, data: canvas.drawing.dataRepresentation(),
+                          updatedAt: NotebookHelpers.isoNow(), dirty: true)
+        do { try store.putInk(row); return true } catch {
+            lastError = "บันทึกลายมือไม่สำเร็จ: \(error.localizedDescription)"; return false
+        }
     }
 
-    private func save(page: Int) async {
-        pending[page] = nil
-        guard let c = canvases[page] else { return }
-        let row = InkPage(docId: docId, page: page, data: c.drawing.dataRepresentation(), updatedAt: Self.isoNow(), dirty: true)
-        do {
-            try store.putInk(row)
-            try await engine.enqueue(.putInk(docId: docId, page: page))
-        } catch { lastError = "บันทึกลายมือไม่สำเร็จ: \(error.localizedDescription)" }
+    private func commit(page: Int, canvas: PKCanvasView) async {
+        guard writeLocal(page: page, canvas: canvas) else { return }
+        do { try await engine.enqueue(.putInk(docId: docId, page: page)) } catch { lastError = "ส่งลายมือไม่สำเร็จ: \(error.localizedDescription)" }
+    }
+
+    /// Cancel the debounce and save now. Local write is synchronous; enqueue runs under a background task.
+    private func flush(page: Int, canvas: PKCanvasView) {
+        guard let t = pending[page] else { return }
+        t.cancel(); pending[page] = nil; pendingId[page] = nil
+        guard writeLocal(page: page, canvas: canvas) else { return }
+        let app = UIApplication.shared
+        let bg = app.beginBackgroundTask(expirationHandler: nil)
+        let (docId, engine) = (docId, engine)
+        Task {
+            try? await engine.enqueue(.putInk(docId: docId, page: page))
+            app.endBackgroundTask(bg)
+        }
+    }
+
+    func flushAll() {
+        for p in Array(pending.keys) { if let c = canvases[p] { flush(page: p, canvas: c) } }
     }
 
     var lastError: String?
 
     func clearCurrentPage() {
         guard let c = activeCanvas else { return }
-        c.drawing = PKDrawing()   // fires delegate -> saved as empty drawing (never deleted)
+        let page = c.tag
+        c.drawing = PKDrawing()   // saved as an empty drawing (never deleted)
+        lastChange[page] = Date()
+        pending[page]?.cancel()
+        pending[page] = Task { await commit(page: page, canvas: c) }
     }
 
     // MARK: Incoming
@@ -138,7 +162,8 @@ final class InkController: NSObject, PKCanvasViewDelegate {
     private func reload(doc: String, page: Int) {
         guard doc == docId, let c = canvases[page] else { return }
         guard let row = try? store.ink(docId: docId, page: page), !row.dirty, pending[page] == nil else { return }
-        if c.isFirstResponder, let t = lastChange[page], Date().timeIntervalSince(t) < 2 { return }
+        if isDrawing.contains(page) { return }
+        if let t = lastChange[page], Date().timeIntervalSince(t) < 2 { return }
         guard let d = try? PKDrawing(data: row.data), d.dataRepresentation() != c.drawing.dataRepresentation() else { return }
         loading.insert(page)
         c.drawing = d

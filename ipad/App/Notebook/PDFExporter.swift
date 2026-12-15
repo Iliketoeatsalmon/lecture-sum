@@ -1,3 +1,4 @@
+import LectureSumKit
 import PDFKit
 import PencilKit
 import UIKit
@@ -6,15 +7,10 @@ enum PDFExporter {
     /// Size of a page as displayed (cropBox, width/height swapped for 90/270 rotation).
     static func displaySize(_ page: PDFPage) -> CGSize {
         let b = page.bounds(for: .cropBox)
-        return page.rotation % 180 == 0 ? b.size : CGSize(width: b.height, height: b.width)
+        return NotebookHelpers.displaySize(width: b.width, height: b.height, rotation: page.rotation)
     }
 
-    /// Safe file name: strips path/control characters.
-    static func sanitize(_ title: String) -> String {
-        let bad = CharacterSet(charactersIn: "/\\:*?\"<>|").union(.controlCharacters)
-        let s = title.components(separatedBy: bad).joined(separator: "_").trimmingCharacters(in: .whitespacesAndNewlines)
-        return s.isEmpty ? "สไลด์" : String(s.prefix(80))
-    }
+    static func sanitize(_ t: String) -> String { NotebookHelpers.sanitize(t) }
 
     /// Drawings are keyed by 1-based page and live in displayed-page coordinates (origin top-left, points).
     static func export(source: PDFDocument, drawings: [Int: PKDrawing], to url: URL) throws {
@@ -37,7 +33,7 @@ enum PDFExporter {
                     cg.restoreGState()
                 }
                 if let d = drawings[i + 1], !d.strokes.isEmpty {
-                    d.image(from: rect, scale: 2).draw(in: rect)
+                    d.image(from: rect, scale: 3).draw(in: rect)
                 }
             }
         }

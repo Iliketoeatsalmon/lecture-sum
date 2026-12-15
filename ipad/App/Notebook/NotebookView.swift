@@ -16,7 +16,7 @@ struct NotebookView: View {
     @State private var goTo = false
     @State private var goText = ""
     @State private var confirmClear = false
-    @State private var exportURL: URL?
+    @State private var exportItem: ExportItem?
     @State private var exporting = false
     @State private var jump: Int?
 
@@ -41,7 +41,7 @@ struct NotebookView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { if let ink { toolbar(ink) } }
         .task { await load() }
-        .onChange(of: phase) { _, p in if p != .active { ink?.flushAll() } }
+        .onChange(of: phase) { _, p in if p != .active { ink?.flushAll() } }  // flushAll keeps a background task for the enqueue
         .onDisappear { ink?.flushAll() }
         .alert("ไปที่หน้า", isPresented: $goTo) {
             TextField("เลขหน้า", text: $goText).keyboardType(.numberPad)
@@ -51,7 +51,7 @@ struct NotebookView: View {
         .confirmationDialog("ล้างลายมือหน้านี้?", isPresented: $confirmClear, titleVisibility: .visible) {
             Button("ล้างหน้านี้", role: .destructive) { ink?.clearCurrentPage() }
         }
-        .sheet(item: $exportURL) { url in ShareSheet(url: url) }
+        .sheet(item: $exportItem) { ShareSheet(url: $0.url) }
         .alert("ผิดพลาด", isPresented: .constant(ink?.lastError != nil)) {
             Button("ตกลง") { ink?.lastError = nil }
         } message: { Text(ink?.lastError ?? "") }
@@ -88,19 +88,25 @@ struct NotebookView: View {
     }
 
     private func export(_ ink: InkController) async {
-        guard let pdf else { return }
+        guard pdf != nil else { return }
         exporting = true; defer { exporting = false }
         ink.flushAll()
         let drawings = ink.allDrawings()
-        let url = model.paths.exports.appendingPathComponent("\(PDFExporter.sanitize(title)) (เขียนแล้ว).pdf")
+        let dir = model.paths.exports
+        let url = dir.appendingPathComponent("\(PDFExporter.sanitize(title)) (เขียนแล้ว).pdf")
         do {
-            try PDFExporter.export(source: pdf, drawings: drawings, to: url)
-            exportURL = url
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let src = pdfURL
+            try await Task.detached(priority: .userInitiated) {
+                guard let doc = PDFDocument(url: src) else { throw CocoaError(.fileReadCorruptFile) }
+                try PDFExporter.export(source: doc, drawings: drawings, to: url)
+            }.value
+            exportItem = ExportItem(url: url)
         } catch { ink.lastError = "Export ไม่สำเร็จ: \(error.localizedDescription)" }
     }
 }
 
-extension URL: @retroactive Identifiable { public var id: String { absoluteString } }
+struct ExportItem: Identifiable { let url: URL; var id: String { url.absoluteString } }
 
 struct ShareSheet: UIViewControllerRepresentable {
     let url: URL
