@@ -1,6 +1,8 @@
 import LectureSumKit
 import SwiftUI
 
+enum CourseRoute: Hashable { case job(String), doc(String) }
+
 struct CourseView: View {
     let course: Course
     @Environment(AppModel.self) private var model
@@ -16,20 +18,23 @@ struct CourseView: View {
             if tab == 0 {
                 if model.jobs.isEmpty { empty("ยังไม่มีคลาส", "waveform") } else {
                     List(model.jobs) { j in
-                        NavigationLink(value: j.id) { JobRow(job: j) }
+                        NavigationLink(value: CourseRoute.job(j.id)) { JobRow(job: j) }
                     }
                 }
             } else {
                 if model.docs.isEmpty { empty("ยังไม่มีสไลด์", "doc.richtext") } else {
                     List(model.docs) { d in
-                        NavigationLink(value: d.id) { DocRow(doc: d) }
+                        NavigationLink(value: CourseRoute.doc(d.id)) { DocRow(doc: d) }
                     }
                 }
             }
         }
         .navigationTitle(course.name)
-        .navigationDestination(for: String.self) { id in
-            if tab == 0 { JobDetailView(jobId: id) } else { DocDetailView(docId: id) }
+        .navigationDestination(for: CourseRoute.self) { r in
+            switch r {
+            case .job(let id): JobDetailView(jobId: id)
+            case .doc(let id): DocDetailView(docId: id)
+            }
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {

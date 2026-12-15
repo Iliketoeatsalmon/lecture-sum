@@ -19,14 +19,14 @@ struct RootSplitView: View {
                                 .background(.orange.opacity(0.2), in: Capsule()) }
                         }.tag(c.id)
                     }
-                    Button { newName = ""; showNew = true } label: { Label("＋ วิชาใหม่", systemImage: "plus") }
+                    Button { newName = ""; showNew = true } label: { Label("วิชาใหม่", systemImage: "plus") }
                 }
             }
             .navigationTitle("Lecture Sum")
             .safeAreaInset(edge: .bottom) { statusBar }
         } detail: {
             if let id = model.selectedCourseId, let c = model.courses.first(where: { $0.id == id }) {
-                CourseView(course: c)
+                NavigationStack { CourseView(course: c) }.id(c.id)
             } else {
                 ContentUnavailableView("เลือกวิชา", systemImage: "book", description: Text("เลือกวิชาจากรายการด้านซ้าย"))
             }

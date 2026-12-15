@@ -101,7 +101,10 @@ final class AppModel {
         case .noHost: return "หา Mac ไม่เจอ — ต่อ Wi-Fi เดียวกันหรือเปิด Tailscale"
         case .badPayload: return "อ่านรหัสจับคู่ไม่ได้ — ลองสแกน QR ใหม่"
         case .http(let c, _): return "Mac ตอบกลับผิดปกติ (HTTP \(c))"
-        case nil: return "จับคู่ไม่สำเร็จ: \(error.localizedDescription)"
+        case nil:
+            let ns = error as NSError
+            if ns.domain == NSOSStatusErrorDomain { return "บันทึกกุญแจลง Keychain ไม่ได้ (รหัส \(ns.code))" }
+            return "จับคู่ไม่สำเร็จ: \(error.localizedDescription)"
         }
     }
 
