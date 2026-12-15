@@ -6,7 +6,8 @@ import Network
 @MainActor
 final class Discovery {
     private var browser: NWBrowser?
-    private var probes: [NWConnection] = []
+    private var probes: [String: NWConnection] = [:]
+    private var gotV4: Set<String> = []
     private var fp = ""
     private var onHost: (@MainActor (String) -> Void)?
 
@@ -23,7 +24,7 @@ final class Discovery {
 
     func stop() {
         browser?.cancel(); browser = nil
-        probes.forEach { $0.cancel() }; probes = []
+        probes.values.forEach { $0.cancel() }; probes = [:]; gotV4 = []
     }
 
     private func handle(_ results: [NWBrowser.Result]) {
@@ -38,19 +39,22 @@ final class Discovery {
     }
 
     private func resolve(_ endpoint: NWEndpoint) {
+        let key = "\(endpoint)"
+        guard probes[key] == nil else { return }  // probe already in flight
         let c = NWConnection(to: endpoint, using: .tcp)
-        probes.append(c)
+        probes[key] = c
         c.stateUpdateHandler = { [weak self, weak c] state in
             MainActor.assumeIsolated {
                 guard let self, let c else { return }
                 switch state {
                 case .ready:
                     if case let .hostPort(host, _)? = c.currentPath?.remoteEndpoint, let h = Self.hostString(host) {
-                        self.onHost?(h)
+                        if case .ipv4 = host { self.gotV4.insert(key); self.onHost?(h) }
+                        else if !self.gotV4.contains(key) { self.onHost?(h) }  // IPv6 only when no IPv4 seen
                     }
                     c.cancel()
                 case .failed, .cancelled:
-                    self.probes.removeAll { $0 === c }
+                    self.probes[key] = nil
                 default: break
                 }
             }
@@ -61,7 +65,7 @@ final class Discovery {
     private static func hostString(_ h: NWEndpoint.Host) -> String? {
         switch h {
         case .ipv4(let a): return "\(a)"
-        case .ipv6(let a): return "\(a)".split(separator: "%").first.map(String.init)
+        case .ipv6(let a): return "\(a)"  // keep %scope for link-local
         case .name(let n, _): return n
         @unknown default: return nil
         }

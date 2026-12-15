@@ -8,7 +8,6 @@ struct RootSplitView: View {
     @State private var newName = ""
 
     var body: some View {
-        @Bindable var m = model
         NavigationSplitView {
             List(selection: Binding(get: { model.selectedCourseId }, set: { model.selectCourse($0) })) {
                 Section("วิชา") {
@@ -37,6 +36,9 @@ struct RootSplitView: View {
             Button("สร้าง") { Task { await model.createCourse(name: newName) } }
             Button("ยกเลิก", role: .cancel) {}
         }
+        .alert("ผิดพลาด", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
+            Button("ตกลง", role: .cancel) {}
+        } message: { Text(model.actionError ?? "") }
         .sheet(isPresented: $showSettings) { SettingsView() }
     }
 

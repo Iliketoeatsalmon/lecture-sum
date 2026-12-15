@@ -51,7 +51,7 @@ struct SettingsView: View {
 
     private var host: String {
         if case .online(let h) = model.syncState { return h }
-        return "—"
+        return model.preferredHost ?? "—"
     }
     private var version: String {
         let i = Bundle.main.infoDictionary

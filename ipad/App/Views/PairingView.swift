@@ -15,6 +15,9 @@ struct PairingView: View {
                     .frame(maxWidth: 420, maxHeight: 420)
                     .clipShape(RoundedRectangle(cornerRadius: 24))
             }
+            if !QRScanner.available {
+                Text("อนุญาตกล้องใน การตั้งค่า หรือวาง payload แทน").font(.footnote).foregroundStyle(.secondary)
+            }
             VStack(alignment: .leading, spacing: 8) {
                 Text("วาง payload").font(.headline)
                 TextEditor(text: $pasted)

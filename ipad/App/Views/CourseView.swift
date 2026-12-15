@@ -5,7 +5,6 @@ struct CourseView: View {
     let course: Course
     @Environment(AppModel.self) private var model
     @State private var tab = 0
-    @State private var soon = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -34,8 +33,8 @@ struct CourseView: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
-                Button { soon = true } label: { Image(systemName: "record.circle") }.disabled(true)
-                Button { soon = true } label: { Image(systemName: "doc.badge.plus") }.disabled(true)
+                Button {} label: { Image(systemName: "record.circle") }.disabled(true)
+                Button {} label: { Image(systemName: "doc.badge.plus") }.disabled(true)
                 Text("เร็วๆ นี้").font(.caption).foregroundStyle(.secondary)
             }
         }

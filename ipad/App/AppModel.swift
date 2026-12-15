@@ -18,6 +18,8 @@ final class AppModel {
     var pairingBusy = false
     var pairingError: String?
     var startupError: String?
+    var actionError: String?
+    var preferredHost: String?
 
     let paths: Paths
     private(set) var store: LocalStore?
@@ -53,6 +55,13 @@ final class AppModel {
         }
         reloadCourses()
         if let ep = loadEndpoint(), tokens.load() != nil { activate(ep) }
+        #if DEBUG
+        // Test seam (DEBUG only, never in Release): if the launch environment has LS_DEBUG_PAIR_PAYLOAD
+        // (pairing payload JSON) and the app is unpaired, pair on launch via the same path as the paste button.
+        if !isPaired, let p = ProcessInfo.processInfo.environment["LS_DEBUG_PAIR_PAYLOAD"], !p.isEmpty {
+            Task { await pair(payloadText: p) }
+        }
+        #endif
     }
 
     // MARK: Pairing
@@ -103,6 +112,7 @@ final class AppModel {
         engine = SyncEngine(store: store, transport: t, pdfDir: paths.pdf, orphanInkDir: paths.orphanInk,
                             containerDir: paths.root)
         pairedFp = ep.fp
+        preferredHost = ep.host
         isPaired = true
         syncState = .connecting
         listen()
@@ -130,7 +140,7 @@ final class AppModel {
     func startSync() {
         guard let engine, syncTask == nil else { return }
         syncTask = Task { await engine.runForeground() }
-        if let fp = pairedFp, let transport { discovery.start(fp: fp) { host in Task { await transport.setPreferredHost(host) } } }
+        if let fp = pairedFp, let transport { discovery.start(fp: fp) { [weak self] host in self?.preferredHost = host; Task { await transport.setPreferredHost(host) } } }
     }
 
     func stopSync() {
@@ -188,8 +198,14 @@ final class AppModel {
         let n = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !n.isEmpty, let store, let engine else { return }
         let id = IDs.new()
-        try? store.upsert(Course(id: id, name: n, pending: true))
-        try? await engine.enqueue(.createCourse(id: id, name: n, color: nil))
+        do {
+            try store.upsert(Course(id: id, name: n, pending: true))
+            try await engine.enqueue(.createCourse(id: id, name: n, color: nil))
+        } catch {
+            actionError = "สร้างวิชาไม่สำเร็จ: \(error.localizedDescription)"
+            await refresh()
+            return
+        }
         await refresh()
         selectCourse(id)
     }

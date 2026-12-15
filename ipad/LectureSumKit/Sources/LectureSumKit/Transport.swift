@@ -53,7 +53,12 @@ public actor Transport {
     public func currentEndpoint() -> Endpoint { endpoint }
 
     private func url(_ host: String, _ path: String) throws -> URL {
-        let h = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+        var h = host
+        if h.contains(":") && !h.hasPrefix("[") {
+            // IPv6 literal: a zone id (fe80::1%en0) must be percent-encoded as %25 inside a URL.
+            if let r = h.range(of: "%"), !h.hasSuffix("%25"), !h[r.lowerBound...].hasPrefix("%25") { h.replaceSubrange(r, with: "%25") }
+            h = "[\(h)]"
+        }
         guard let u = URL(string: "https://\(h):\(endpoint.port)/sync/v1\(path)") else { throw SyncError.badPayload }
         return u
     }
