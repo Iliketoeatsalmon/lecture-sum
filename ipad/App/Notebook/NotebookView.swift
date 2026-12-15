@@ -114,6 +114,11 @@ struct ShareSheet: UIViewControllerRepresentable {
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
 
+final class LayoutPDFView: PDFView {
+    var onLayout: (() -> Void)?
+    override func layoutSubviews() { super.layoutSubviews(); onLayout?() }
+}
+
 struct PDFNotebookView: UIViewRepresentable {
     let document: PDFDocument
     let ink: InkController
@@ -123,7 +128,9 @@ struct PDFNotebookView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(ink: ink) }
 
     func makeUIView(context: Context) -> PDFView {
-        let v = PDFView()
+        let v = LayoutPDFView()
+        let coord = context.coordinator
+        v.onLayout = { [weak coord, weak v] in if let v { coord?.applyStart(v, page: startPage) } }
         v.displayMode = .singlePageContinuous
         v.displayDirection = .vertical
         v.autoScales = true
@@ -134,7 +141,6 @@ struct PDFNotebookView: UIViewRepresentable {
         v.document = document
         ink.pdfView = v
         ink.currentPage = max(1, min(startPage, document.pageCount))
-        if let p = document.page(at: max(0, min(startPage, document.pageCount) - 1)) { v.go(to: p) }
         NotificationCenter.default.addObserver(context.coordinator, selector: #selector(Coordinator.pageChanged(_:)),
                                                name: .PDFViewPageChanged, object: v)
         DispatchQueue.main.async { ink.showPicker() }
@@ -143,6 +149,7 @@ struct PDFNotebookView: UIViewRepresentable {
 
     func updateUIView(_ v: PDFView, context: Context) {
         if !v.isInMarkupMode { v.isInMarkupMode = true }
+        context.coordinator.applyStart(v, page: startPage)
         if let n = jump, let p = document.page(at: n - 1) {
             v.go(to: p)
             DispatchQueue.main.async { jump = nil }
@@ -152,6 +159,18 @@ struct PDFNotebookView: UIViewRepresentable {
     @MainActor final class Coordinator: NSObject {
         let ink: InkController
         let provider: PageOverlayProvider
+        private var appliedStart: Int?
+        /// Apply the start page once the view has a document and a real layout (re-applies if a new page is requested).
+        func applyStart(_ v: PDFView, page: Int) {
+            guard appliedStart != page, v.document != nil, v.bounds.width > 0,
+                  let d = v.document, let p = d.page(at: max(0, min(page, d.pageCount) - 1)) else { return }
+            appliedStart = page
+            v.go(to: p)
+            ink.currentPage = max(1, min(page, d.pageCount))
+            for delay in [0.1, 0.4, 1.0] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [ink] in ink.showPicker() }
+            }
+        }
         init(ink: InkController) { self.ink = ink; provider = PageOverlayProvider(ink: ink) }
         @objc func pageChanged(_ n: Notification) {
             guard let v = n.object as? PDFView, let d = v.document else { return }
