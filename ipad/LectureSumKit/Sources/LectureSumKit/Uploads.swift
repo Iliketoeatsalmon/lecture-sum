@@ -12,6 +12,9 @@ public enum UploadError: Error, Equatable {
     case offsetMismatch(Int)   // server reports a different offset
     case busy(Int)             // another PUT/finish is running for this upload
     case http(Int)
+    /// A background transfer for this upload was started (or is still running); the push lane moves on and the
+    /// uploader reports completion through `SyncEngine.uploadCompleted(uploadId:)`.
+    case inFlight
 
     /// Maps a 409 body to an error; a missing "offset" defaults to the requested one.
     public static func conflict(body: Data, requested: Int) -> UploadError {
@@ -31,14 +34,18 @@ extension Transport {
     /// Pinned PUT streaming `file` from disk (host failover like `request`).
     func put(path: String, file: URL, headers: [String: String]) async throws -> (Int, Data, [String: String]) {
         var last: Error = SyncError.noHost
+        var mismatch = false
         for h in hostsInOrder() {
             do {
                 return try await sendFile(host: h, path: path, file: file, headers: headers)
+            } catch SyncError.fingerprintMismatch {
+                mismatch = true   // another device on this address: skip it, token never sent
             } catch let e as URLError {
                 if e.code == .cancelled { throw e }
                 last = e
             }
         }
+        if mismatch { throw SyncError.fingerprintMismatch }
         if last is URLError { throw SyncError.noHost }
         throw last
     }

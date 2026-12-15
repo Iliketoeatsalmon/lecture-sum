@@ -8,7 +8,7 @@ public final class LocalStore: @unchecked Sendable {
     let db: SQLiteDB
     let lock = NSLock()  // guards every use of `db`; never held across awaits
 
-    static let schemaVersion = 2
+    static let schemaVersion = 3
 
     public init(url: URL) throws {
         db = try SQLiteDB(path: url.path)
@@ -55,6 +55,13 @@ public final class LocalStore: @unchecked Sendable {
                   state TEXT NOT NULL DEFAULT 'queued', attempts INTEGER NOT NULL DEFAULT 0, next_at REAL NOT NULL DEFAULT 0, last_error TEXT)
                 """)
                 try db.exec("PRAGMA user_version = 2")
+            }
+        }
+        if v < 3 {
+            try tx {
+                try db.exec("ALTER TABLE outbox ADD COLUMN done_at REAL")
+                try db.exec("UPDATE outbox SET done_at=? WHERE state='done'", [.double(Date().timeIntervalSince1970)])
+                try db.exec("PRAGMA user_version = 3")
             }
         }
     }
@@ -254,6 +261,7 @@ public final class LocalStore: @unchecked Sendable {
                 }
                 try db.exec("UPDATE documents SET course_id=? WHERE course_id=?", [.text(new), .text(old)])
                 try db.exec("UPDATE jobs SET course_id=? WHERE course_id=?", [.text(new), .text(old)])
+                try db.exec("INSERT OR REPLACE INTO kv(key, value) VALUES(?,?)", [.text("remap.course.\(old)"), .text(new)])
             }
         }
     }
@@ -273,8 +281,22 @@ public final class LocalStore: @unchecked Sendable {
                 try db.exec("DELETE FROM ink WHERE doc_id=? AND page IN (SELECT page FROM ink WHERE doc_id=?)",
                             [.text(old), .text(new)])
                 try db.exec("UPDATE ink SET doc_id=? WHERE doc_id=?", [.text(new), .text(old)])
+                try db.exec("INSERT OR REPLACE INTO kv(key, value) VALUES(?,?)", [.text("remap.doc.\(old)"), .text(new)])
             }
         }
+    }
+
+    /// Follows `remap.course.<old>` links (temp client id -> server id) to the current id.
+    public func resolveCourse(_ id: String) -> String { resolve("remap.course.", id) }
+    public func resolveDocument(_ id: String) -> String { resolve("remap.doc.", id) }
+
+    private func resolve(_ prefix: String, _ id: String) -> String {
+        var cur = id
+        for _ in 0..<8 {
+            guard let n = (try? kv(prefix + cur)) ?? nil, n != cur else { break }
+            cur = n
+        }
+        return cur
     }
 
     public func allIds(entity: StoreEntity) throws -> Set<String> {

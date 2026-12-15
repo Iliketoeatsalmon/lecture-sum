@@ -28,6 +28,18 @@ public enum OutboxItem: Codable, Sendable, Equatable {
         }
     }
 
+    /// Current ids for a payload written before a remap happened (see `LocalStore.resolveCourse/Document`).
+    func resolved(by store: LocalStore) -> OutboxItem {
+        switch self {
+        case let .uploadDocument(id, c, t, f): .uploadDocument(id: id, courseId: store.resolveCourse(c), title: t, file: f)
+        case let .uploadRecording(j, c, t, ty, l, r, p, f):
+            .uploadRecording(jobId: j, courseId: store.resolveCourse(c), title: t, type: ty, lang: l, recordedAt: r, pins: p, file: f)
+        case let .putInk(d, p): .putInk(docId: store.resolveDocument(d), page: p)
+        case let .requestPack(d): .requestPack(docId: store.resolveDocument(d))
+        case .createCourse: self
+        }
+    }
+
     func replacingDocument(_ old: String, with new: String) -> OutboxItem {
         switch self {
         case let .putInk(d, p) where d == old: .putInk(docId: new, page: p)
@@ -55,7 +67,8 @@ extension LocalStore {
 
     /// Appends an item. A `.putInk` for a (doc,page) that already has a queued row is coalesced (nothing added).
     @discardableResult
-    public func enqueueOutbox(_ item: OutboxItem) throws -> Int {
+    public func enqueueOutbox(_ raw: OutboxItem) throws -> Int {
+        let item = raw.resolved(by: self)
         let data = try JSONEncoder().encode(item)
         return try locked {
             if case let .putInk(d, p) = item {
@@ -76,12 +89,51 @@ extension LocalStore {
         }
     }
 
+    func outboxRowsIncludingDone() throws -> Int {
+        try locked { try db.query("SELECT COUNT(*) FROM outbox") { $0.int(0) }.first ?? 0 }
+    }
+
     public func outboxQueuedCount() throws -> Int {
         try locked { try db.query("SELECT COUNT(*) FROM outbox WHERE state='queued'") { $0.int(0) }.first ?? 0 }
     }
 
     func outboxMarkDone(seq: Int) throws {
-        try locked { try db.exec("UPDATE outbox SET state='done', last_error=NULL WHERE seq=?", [.int(Int64(seq))]) }
+        try locked { try db.exec("UPDATE outbox SET state='done', last_error=NULL, done_at=? WHERE seq=?",
+                                 [.double(Date().timeIntervalSince1970), .int(Int64(seq))]) }
+    }
+
+    /// Drops `done` rows older than `days` days.
+    func outboxPrune(days: Double = 30, now: Date = Date()) throws {
+        try locked { try db.exec("DELETE FROM outbox WHERE state='done' AND done_at IS NOT NULL AND done_at<?",
+                                 [.double(now.timeIntervalSince1970 - days * 86400)]) }
+    }
+
+    /// Makes the rows for `uploadId` (document or job) eligible immediately (their background upload finished).
+    func outboxWake(uploadId: String) throws {
+        for r in try outboxRows(state: "queued") {
+            switch r.item {
+            case let .uploadDocument(id, _, _, _) where id == uploadId, let .uploadRecording(id, _, _, _, _, _, _, _) where id == uploadId:
+                try locked { try db.exec("UPDATE outbox SET next_at=0 WHERE seq=?", [.int(Int64(r.seq))]) }
+            default: break
+            }
+        }
+    }
+
+    /// Queued rows that wait on a prerequisite which has permanently failed (they would otherwise sit unseen).
+    public func outboxBlockedByFailed() throws -> [OutboxRow] {
+        let rows = try outboxRows()
+        let failed = rows.filter { $0.state == "failed" }.map(\.item)
+        return rows.filter { $0.state == "queued" && Self.dependsOn($0.item, failed: failed) }
+    }
+
+    static func dependsOn(_ item: OutboxItem, failed: [OutboxItem]) -> Bool {
+        failed.contains { f in
+            switch (item, f) {
+            case let (.uploadDocument(_, c, _, _), .createCourse(id, _, _)), let (.uploadRecording(_, c, _, _, _, _, _, _), .createCourse(id, _, _)): c == id
+            case let (.putInk(d, _), .uploadDocument(id, _, _, _)), let (.requestPack(d), .uploadDocument(id, _, _, _)): d == id
+            default: false
+            }
+        }
     }
 
     /// Records a failed attempt. Permanent -> state failed; otherwise next_at = now + min(2^attempts, 300) s.

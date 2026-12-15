@@ -1,6 +1,6 @@
 import Foundation
 
-enum PushFail: Error { case retry(String), fail(String), stop(String) }
+enum PushFail: Error { case retry(String), fail(String), stop(String), inFlight }
 
 extension SyncEngine {
     // MARK: Public outbox API
@@ -26,15 +26,36 @@ extension SyncEngine {
     /// Processes queued items in seq order. Items whose prerequisite (course create / document upload) is still
     /// outstanding wait; transient failures back off per item; permanent ones become `failed`.
     public func pushPending() async {
-        guard !pushing, api != nil else { return }
+        guard api != nil else { return }
+        if pushing { rerun = true; return }   // something changed mid-pass: go around once more
+        // A snapshot reconcile is rewriting local state; pushing now could race it.
+        if (try? store.kv(FeedApply.snapKey)) == "1" { return }
         pushing = true
         defer { pushing = false }
+        try? store.outboxPrune()
+        repeat {
+            rerun = false
+            await pushPass()
+        } while rerun && !Task.isCancelled
+    }
+
+    /// A background upload for `uploadId` finished: make its row eligible now and run a push pass (the caller keeps
+    /// the app alive with a background task while this runs).
+    public func uploadCompleted(uploadId: String) async {
+        try? store.outboxWake(uploadId: uploadId)
+        await pushPending()
+    }
+
+    /// Queued rows waiting on a permanently failed prerequisite (shown as "รอวิชา (ส่งไม่สำเร็จ)").
+    public func blockedItems() async -> [OutboxRow] { (try? store.outboxBlockedByFailed()) ?? [] }
+
+    private func pushPass() async {
         guard let seqs = try? store.outboxRows(state: "queued").map(\.seq) else { return }
         var events: [SyncEvent] = []
         for seq in seqs {
             guard !Task.isCancelled,
                   let row = try? store.outboxRows(state: "queued").first(where: { $0.seq == seq }),
-                  row.nextAt <= Date().timeIntervalSince1970, !isBlocked(row.item) else { continue }
+                  row.nextAt <= Date().timeIntervalSince1970, !isBlocked(row.item.resolved(by: store)) else { continue }
             do {
                 events += try await process(row.item)
                 try? store.outboxMarkDone(seq: seq)
@@ -46,10 +67,16 @@ extension SyncEngine {
                 try? store.outboxFailed(seq: seq, error: m, permanent: false)
             } catch PushFail.fail(let m) {
                 try? store.outboxFailed(seq: seq, error: m, permanent: true)
+            } catch PushFail.inFlight {
+                // Background transfer running: park the row (no failure penalty) so other items keep flowing.
+                try? store.outboxDefer(seq: seq, seconds: 30)
+                continue
             } catch PushFail.stop(let m) {
                 if m == "unauthorized" { setState(.unpaired) }
                 break   // offline / unauthorized: leave everything queued, no penalty
             } catch {
+                // Cancellation (app going to background, task torn down) is not a failure.
+                if error is CancellationError || (error as? URLError)?.code == .cancelled { break }
                 if error as? SyncError == .unauthorized { setState(.unpaired); break }
                 if error is URLError || error as? SyncError == .noHost { break }
                 try? store.outboxFailed(seq: seq, error: String(describing: error), permanent: false)
@@ -93,7 +120,8 @@ extension SyncEngine {
         return (st, data)
     }
 
-    private func process(_ item: OutboxItem) async throws -> [SyncEvent] {
+    private func process(_ raw: OutboxItem) async throws -> [SyncEvent] {
+        let item = raw.resolved(by: store)   // ids remapped after this row was written
         do {
             switch item {
             case let .createCourse(id, name, color): return try await pushCourse(id, name, color)
@@ -103,6 +131,7 @@ extension SyncEngine {
             case let .putInk(docId, page): return try await pushInk(docId, page)
             case let .requestPack(docId): return try await pushPack(docId)
             }
+        } catch UploadError.inFlight { throw PushFail.inFlight
         } catch UploadError.busy { throw PushFail.retry("upload busy")
         } catch UploadError.offsetMismatch { throw PushFail.retry("upload offset mismatch")
         } catch UploadError.http(let st) { throw failure(st, Data())
@@ -130,13 +159,19 @@ extension SyncEngine {
     }
 
     /// Resumable upload: GET offset -> PUT remainder (retrying with the server's offset) -> finish.
-    private func uploadAndFinish(file rel: String, id: String, finish: [String: Any]) async throws -> (Int, Data) {
+    /// `existing` is the GET path of the finished entity: offset 0 after a finish means the staging area was
+    /// cleaned, not that nothing was sent, so ask the server before re-uploading the whole file.
+    private func uploadAndFinish(file rel: String, id: String, existing: String, finish: [String: Any]) async throws -> (Int, Data) {
         guard let uploader else { throw SyncError.noHost }
         let url = containerDir.appendingPathComponent(rel)
         guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int else {
             throw PushFail.fail("file missing: \(rel)")
         }
         var offset = try await uploadOffset(uploadId: id)
+        if offset == 0, size > 0 {
+            let (st, data, _) = try await call("GET", existing)
+            if st == 200 { return (st, data) }
+        }
         var tries = 0
         while offset < size {
             tries += 1
@@ -151,7 +186,11 @@ extension SyncEngine {
     }
 
     private func pushDocument(_ id: String, _ courseId: String, _ title: String, _ file: String) async throws -> [SyncEvent] {
-        let (_, data) = try await uploadAndFinish(file: file, id: id,
+        if !FileManager.default.fileExists(atPath: containerDir.appendingPathComponent(file).path),
+           let d = try store.document(id: store.resolveDocument(id)), !d.pending {
+            return []   // finished earlier; the app died before the row was marked done
+        }
+        let (_, data) = try await uploadAndFinish(file: file, id: id, existing: "/documents/\(id)",
                                                   finish: ["kind": "document", "id": id, "course_id": courseId, "title": title])
         var d = try JSONDecoder().decode(Document.self, from: data)
         d.pending = false
@@ -177,12 +216,30 @@ extension SyncEngine {
         if ext.isEmpty { ext = "m4a" }
         var body: [String: Any] = ["kind": "job", "id": jobId, "course_id": courseId, "title": title, "type": type,
                                    "ext": ext, "recorded_at": recordedAt,
-                                   "pins": pins.map { ["t": $0.t, "label": $0.label] as [String: Any] }]
+                                   "pins": Self.finishPins(pins, base: ["kind": "job", "id": jobId, "course_id": courseId,
+                                                                        "title": title, "type": type, "ext": ext,
+                                                                        "recorded_at": recordedAt, "lang": lang])]
         if !lang.isEmpty { body["lang"] = lang }
-        let (_, data) = try await uploadAndFinish(file: file, id: jobId, finish: body)
+        let (_, data) = try await uploadAndFinish(file: file, id: jobId, existing: "/jobs/\(jobId)", finish: body)
         let j = try JSONDecoder().decode(Job.self, from: data)
         try store.upsert(j)
         return [.jobsChanged(courseId: j.courseId)]
+    }
+
+    static let maxPins = 500, maxLabel = 200, maxFinishBody = 60 * 1024
+
+    /// Server limits: label <= 200 code points, <= 500 pins, JSON body <= 64 KB. Anything over is trimmed so
+    /// finish can never be rejected permanently because of pins.
+    static func finishPins(_ pins: [Pin], base: [String: Any]) -> [[String: Any]] {
+        var out = pins.prefix(maxPins).map {
+            ["t": $0.t, "label": String(String.UnicodeScalarView($0.label.unicodeScalars.prefix(maxLabel)))] as [String: Any]
+        }
+        func size() -> Int {
+            var b = base; b["pins"] = out
+            return (try? JSONSerialization.data(withJSONObject: b).count) ?? 0
+        }
+        while !out.isEmpty, size() > maxFinishBody { out.removeLast(max(1, out.count / 10)) }
+        return out
     }
 
     private func pushPack(_ docId: String) async throws -> [SyncEvent] {

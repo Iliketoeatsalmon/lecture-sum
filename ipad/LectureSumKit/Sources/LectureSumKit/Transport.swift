@@ -101,8 +101,8 @@ public actor Transport {
         }
     }
 
-    public func hello(host: String) async throws -> Hello {
-        let (st, data, _) = try await send(host: host, method: "GET", path: "/hello", body: nil, headers: [:], timeout: 3, auth: false)
+    public func hello(host: String, timeout: TimeInterval = 3) async throws -> Hello {
+        let (st, data, _) = try await send(host: host, method: "GET", path: "/hello", body: nil, headers: [:], timeout: timeout, auth: false)
         guard st == 200 else { throw SyncError.http(st, String(decoding: data.prefix(200), as: UTF8.self)) }
         let h = try JSONDecoder().decode(Hello.self, from: data)
         guard fingerprintsMatch(h.fp, endpoint.fp) else { throw SyncError.fingerprintMismatch }
@@ -118,27 +118,36 @@ public actor Transport {
         catch { return false }
     }
 
+    /// First host answering /hello with the pinned fingerprint. A host with a different fingerprint is skipped
+    /// (nothing is sent to it); `fingerprintMismatch` is thrown only if no host succeeds. Round 2 retries with a longer
+    /// timeout (Tailscale DERP first connect can take several seconds).
     public func selectHost() async throws -> String {
-        for h in orderedHosts() {
-            do {
-                _ = try await hello(host: h)
-                preferred = h
-                endpoint.host = h
-                return h
-            } catch SyncError.fingerprintMismatch { throw SyncError.fingerprintMismatch
-            } catch is URLError { continue
-            } catch is DecodingError { continue }
+        var mismatch = false
+        for timeout in [3.0, 8.0] {
+            for h in orderedHosts() {
+                do {
+                    _ = try await hello(host: h, timeout: timeout)
+                    preferred = h
+                    endpoint.host = h
+                    return h
+                } catch SyncError.fingerprintMismatch { mismatch = true
+                } catch let e as URLError { if e.code == .cancelled { throw e }
+                } catch is DecodingError { continue
+                } catch SyncError.http { continue }
+            }
         }
-        throw SyncError.noHost
+        throw mismatch ? SyncError.fingerprintMismatch : SyncError.noHost
     }
 
     public func request(_ method: String, _ path: String, body: Data? = nil, headers: [String: String] = [:],
                         timeout: TimeInterval = 60) async throws -> (Int, Data, [String: String]) {
         var last: Error = SyncError.noHost
+        var mismatch = false
         for h in orderedHosts() {
             // Probing (short hello) is separate from the real request, which keeps its own full timeout
             // (long-polls legitimately take wait+15 s). Only a host not yet known healthy gets probed first.
-            if !(verified && h == preferred), try await !probe(h) { continue }
+            do { if !(verified && h == preferred), try await !probe(h) { continue } }
+            catch SyncError.fingerprintMismatch { mismatch = true; continue }   // not our Mac: token never sent
             do {
                 let r = try await send(host: h, method: method, path: path, body: body, headers: headers, timeout: timeout, auth: true)
                 preferred = h; endpoint.host = h; verified = true
@@ -151,8 +160,11 @@ public actor Transport {
                 last = e
             } catch SyncError.badPayload {
                 last = SyncError.badPayload
+            } catch SyncError.fingerprintMismatch {
+                mismatch = true
             }
         }
+        if mismatch { throw SyncError.fingerprintMismatch }
         if last is URLError { throw SyncError.noHost }
         throw last
     }
@@ -160,6 +172,7 @@ public actor Transport {
     /// Streams a GET to a temp file and atomically moves it to `dest` (pinned, host failover).
     public func download(path: String, to dest: URL) async throws {
         var last: Error = SyncError.noHost
+        var mismatch = false
         for h in orderedHosts() {
             var req = URLRequest(url: try url(h, path), timeoutInterval: 60)
             if let t = tokens.load() { req.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
@@ -179,11 +192,12 @@ public actor Transport {
                 preferred = h; endpoint.host = h
                 return
             } catch let e as URLError {
-                if pin.takePinFailure() { throw SyncError.fingerprintMismatch }
+                if pin.takePinFailure() { mismatch = true; continue }
                 if e.code == .cancelled { throw e }
                 last = e
             }
         }
+        if mismatch { throw SyncError.fingerprintMismatch }
         if last is URLError { throw SyncError.noHost }
         throw last
     }

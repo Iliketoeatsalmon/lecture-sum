@@ -58,6 +58,7 @@ public actor SyncEngine {
     var uploader: BackgroundUploader?
     var containerDir: URL
     var pushing = false
+    var rerun = false
     /// When set (foreground run loop), `enqueue` kicks `pushPending()` immediately instead of waiting for the long-poll.
     var wakeOnEnqueue = false
     func setWakeOnEnqueue(_ on: Bool) { wakeOnEnqueue = on }
@@ -135,6 +136,14 @@ public actor SyncEngine {
                 backoff = min(backoff * 2, 30)
             }
         }
+    }
+
+    /// Quick reachability probe for the "retry" button: selects a host and publishes the state without a long-poll.
+    public func reconnectProbe() async {
+        guard let transport else { return }
+        do { set(.online(try await transport.selectHost())) }
+        catch SyncError.fingerprintMismatch { set(.offline("fingerprint mismatch")) }
+        catch { set(.offline(String(describing: error))) }
     }
 
     public func fetchJobDetail(id: String) async throws -> (Job, [Segment]) {
