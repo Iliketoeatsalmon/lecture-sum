@@ -18,7 +18,7 @@ struct LectureSumApp: App {
             .environment(model)
             .safeAreaInset(edge: .top, spacing: 0) { RecordingBar().environment(model) }
             .sheet(isPresented: $model.showRecorder) { RecorderView().environment(model) }
-            .alert("พบไฟล์ที่อัดค้างไว้", isPresented: Binding(get: { !model.recovery.isEmpty }, set: { _ in })) {
+            .alert("พบไฟล์ที่อัดค้างไว้", isPresented: Binding(get: { !model.recovery.isEmpty }, set: { if !$0 { model.recovery = [] } })) {
                 if let c = model.recovery.first {
                     Button("กู้คืน") { Task { await model.recover(c, keep: true) } }
                     Button("ลบ", role: .destructive) { Task { await model.recover(c, keep: false) } }

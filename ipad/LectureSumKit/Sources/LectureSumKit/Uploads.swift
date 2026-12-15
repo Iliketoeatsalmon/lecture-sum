@@ -12,6 +12,13 @@ public enum UploadError: Error, Equatable {
     case offsetMismatch(Int)   // server reports a different offset
     case busy(Int)             // another PUT/finish is running for this upload
     case http(Int)
+
+    /// Maps a 409 body to an error; a missing "offset" defaults to the requested one.
+    public static func conflict(body: Data, requested: Int) -> UploadError {
+        let o = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any]
+        let off = o?["offset"] as? Int ?? requested
+        return o?["detail"] as? String == "busy" ? .busy(off) : .offsetMismatch(off)
+    }
 }
 
 /// Sends bytes [offset...] of `file` to `/uploads/{uploadId}?offset=`. The app may supply a background-URLSession
@@ -55,10 +62,7 @@ public struct ForegroundUploader: BackgroundUploader {
         switch st {
         case 200..<300: return
         case 409:
-            let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            let off = o?["offset"] as? Int ?? offset
-            if o?["detail"] as? String == "busy" { throw UploadError.busy(off) }
-            throw UploadError.offsetMismatch(off)
+            throw UploadError.conflict(body: data, requested: offset)
         case 401: throw SyncError.unauthorized
         default: throw UploadError.http(st)
         }

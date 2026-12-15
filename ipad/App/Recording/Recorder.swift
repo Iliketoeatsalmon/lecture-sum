@@ -4,7 +4,7 @@ import Observation
 
 @MainActor @Observable
 final class Recorder {
-    enum State { case idle, recording, paused, stopping }
+    enum State { case idle, starting, recording, paused, stopping }
 
     private(set) var state: State = .idle
     private(set) var elapsed: Double = 0
@@ -12,7 +12,7 @@ final class Recorder {
     private(set) var pins: [Pin] = []
     private(set) var title = ""
     private(set) var error: String?
-    var isActive: Bool { state != .idle }
+    var isActive: Bool { state != .idle && state != .starting }
 
     private var dir: URL?
     private var store: LocalStore?
@@ -33,7 +33,9 @@ final class Recorder {
 
     func start(courseId: String, title: String) async {
         guard state == .idle, let dir else { return }
+        state = .starting
         guard await AVAudioApplication.requestRecordPermission() else {
+            state = .idle
             error = "ไม่ได้รับอนุญาตให้ใช้ไมโครโฟน — เปิดที่ ตั้งค่า > Lecture Sum > ไมโครโฟน"
             return
         }
@@ -45,7 +47,8 @@ final class Recorder {
             let w = try RecordingWriter(url: RecordingMeta.audioURL(dir, id), onMeter: { [weak self] lv, secs in
                 Task { @MainActor in self?.level = lv; self?.elapsed = secs }
             }, onError: { [weak self] msg in
-                Task { @MainActor in self?.error = "บันทึกเสียงมีปัญหา: \(msg)" }
+                NSLog("Recorder writer failed: %@", msg)
+                Task { @MainActor in self?.writerFailed() }
             })
             writer = w
             let m = RecordingMeta(jobId: id, courseId: courseId, title: title, startedAt: RecordingMeta.iso(), pins: [], state: "recording")
@@ -56,6 +59,9 @@ final class Recorder {
             try engine.start()
         } catch {
             self.error = "เริ่มอัดเสียงไม่ได้: \(error.localizedDescription)"
+            // Nothing usable was recorded: mark the sidecar discarded and drop the stray file.
+            if var m = meta { m.state = "discarded"; try? m.write(to: dir) }
+            try? FileManager.default.removeItem(at: RecordingMeta.audioURL(dir, id))
             teardown(); return
         }
         self.title = title; pins = []; elapsed = 0; level = 0; autoPaused = false
@@ -70,6 +76,15 @@ final class Recorder {
         }
     }
 
+    /// Writer died (disk full ...): stop gracefully, keep and queue whatever was written.
+    private func writerFailed() {
+        guard state == .recording || state == .paused else { return }
+        Task {
+            await stop()
+            error = "บันทึกเสียงไม่ได้ (พื้นที่เต็ม?) — เก็บส่วนที่อัดได้แล้ว"
+        }
+    }
+
     // MARK: Pause / resume / pins
 
     func pause() { guard state == .recording else { return }; autoPaused = false; setPaused(true) }
@@ -78,7 +93,7 @@ final class Recorder {
         guard state == .paused else { return }
         autoPaused = false
         try? AVAudioSession.sharedInstance().setActive(true)
-        if !engine.isRunning { restartEngine() }
+        if !engine.isRunning, !restartEngine() { return }
         setPaused(false)
     }
 
@@ -114,6 +129,8 @@ final class Recorder {
         removeObservers()
         await writer.finish()
         let dur = writer.seconds
+        let dropped = writer.droppedBuffers
+        if dropped > 0 { NSLog("Recorder: dropped %d buffers (encoder not ready)", dropped) }
         m.pins = pins; m.state = "stopped"
         var ok = true
         do {
@@ -137,12 +154,17 @@ final class Recorder {
 
     // MARK: Interruptions / route changes
 
-    private func restartEngine() {
-        guard let writer else { return }
+    @discardableResult
+    private func restartEngine() -> Bool {
+        guard let writer else { return false }
         engine.inputNode.removeTap(onBus: 0)
         Self.installTap(engine.inputNode, writer: writer)
         engine.prepare()
-        do { try engine.start() } catch { self.error = "เริ่มไมโครโฟนใหม่ไม่ได้: \(error.localizedDescription)" }
+        do { try engine.start(); return true } catch {
+            self.error = "เริ่มไมโครโฟนใหม่ไม่ได้: \(error.localizedDescription) — หยุดชั่วคราว กดอัดต่อเพื่อลองใหม่"
+            if state == .recording { setPaused(true) }
+            return false
+        }
     }
 
     private func observe() {
@@ -154,9 +176,6 @@ final class Recorder {
             MainActor.assumeIsolated { self?.interruption(type, opts) }
         })
         observers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.configChanged() }
-        })
-        observers.append(nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.configChanged() }
         })
     }

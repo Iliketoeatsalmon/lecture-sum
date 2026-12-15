@@ -53,10 +53,10 @@ public actor Transport {
     public func setPreferredHost(_ h: String?) { preferred = h; verified = false }
     public func currentEndpoint() -> Endpoint { endpoint }
 
-    /// Full URL under `/sync/v1` on the currently selected host (used by the background uploader).
-    public func currentURL(path: String) throws -> URL {
-        guard let h = endpoint.host ?? endpoint.hosts.first else { throw SyncError.noHost }
-        return try url(h, path)
+    /// Full URL under `/sync/v1` on the verified host (probes via `selectHost()` when none is known healthy).
+    public func uploadURL(path: String) async throws -> URL {
+        if verified, let h = preferred { return try url(h, path) }
+        return try url(try await selectHost(), path)
     }
 
     private func url(_ host: String, _ path: String) throws -> URL {
@@ -113,6 +113,8 @@ public actor Transport {
     private func probe(_ h: String) async throws -> Bool {
         do { _ = try await hello(host: h); return true }
         catch SyncError.fingerprintMismatch { throw SyncError.fingerprintMismatch }
+        catch let e as URLError where e.code == .cancelled { throw e }
+        catch is CancellationError { throw CancellationError() }
         catch { return false }
     }
 

@@ -67,6 +67,7 @@ final class InkController: NSObject, PKCanvasViewDelegate {
 
     func didEndDisplaying(_ c: PKCanvasView, pageNumber: Int) {
         flush(page: pageNumber, canvas: c)
+        isDrawing.remove(pageNumber)
         if canvases[pageNumber] === c { canvases[pageNumber] = nil }
         picker.removeObserver(c)
     }
@@ -134,11 +135,13 @@ final class InkController: NSObject, PKCanvasViewDelegate {
         t.cancel(); pending[page] = nil; pendingId[page] = nil
         guard writeLocal(page: page, canvas: canvas) else { return }
         let app = UIApplication.shared
-        let bg = app.beginBackgroundTask(expirationHandler: nil)
+        let box = BGBox()
+        box.id = app.beginBackgroundTask { app.endBackgroundTask(box.id) }
         let (docId, engine) = (docId, engine)
         Task {
-            try? await engine.enqueue(.putInk(docId: docId, page: page))
-            app.endBackgroundTask(bg)
+            do { try await engine.enqueue(.putInk(docId: docId, page: page)) }
+            catch { lastError = "ส่งลายมือไม่สำเร็จ: \(error.localizedDescription)" }
+            app.endBackgroundTask(box.id)
         }
     }
 
@@ -154,7 +157,12 @@ final class InkController: NSObject, PKCanvasViewDelegate {
         c.drawing = PKDrawing()   // saved as an empty drawing (never deleted)
         lastChange[page] = Date()
         pending[page]?.cancel()
-        pending[page] = Task { await commit(page: page, canvas: c) }
+        let id = UUID()
+        pendingId[page] = id
+        pending[page] = Task { [weak self] in
+            await self?.commit(page: page, canvas: c)
+            if let self, self.pendingId[page] == id { self.pending[page] = nil; self.pendingId[page] = nil }
+        }
     }
 
     // MARK: Incoming
@@ -179,3 +187,5 @@ final class InkController: NSObject, PKCanvasViewDelegate {
         return out
     }
 }
+
+final class BGBox: @unchecked Sendable { var id = UIBackgroundTaskIdentifier.invalid }

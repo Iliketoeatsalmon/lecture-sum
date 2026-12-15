@@ -24,7 +24,10 @@ struct RecoveryCandidate: Identifiable {
                 let dur = await duration(audio)
                 try? await m.queueUpload(dir: dir, durationSec: dur, store: store, enqueue: enqueue)
             case "recording":
-                out.append(RecoveryCandidate(meta: m, durationSec: await duration(audio)))
+                let c = RecoveryCandidate(meta: m, durationSec: await duration(audio))
+                if RecordingMeta.shouldDiscard(duration: c.durationSec) {
+                    discard(c, dir: dir, discardedDir: discardedDir)   // empty/unreadable: nothing to recover
+                } else { out.append(c) }
             default: break
             }
         }

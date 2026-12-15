@@ -56,8 +56,8 @@ struct RecorderView: View {
                 big(r.state == .paused ? "play.circle.fill" : "pause.circle.fill", .orange,
                     r.state == .paused ? "อัดต่อ" : "พัก") { r.state == .paused ? r.resume() : r.pause() }
                 big("stop.circle.fill", .red, "หยุด") { confirmStop = true }
-            case .stopping:
-                ProgressView("กำลังบันทึก…")
+            case .starting, .stopping:
+                ProgressView(r.state == .starting ? "กำลังเริ่ม…" : "กำลังบันทึก…")
             }
         }
     }

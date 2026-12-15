@@ -13,6 +13,8 @@ final class RecordingWriter: @unchecked Sendable {
     private let input: AVAssetWriterInput
     private let outFmt = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)!
     private var frames: Int64 = 0
+    private var failed = false
+    private var dropped = 0
     private var paused = false
     private var converter: AVAudioConverter?
     private var converterSrc: AVAudioFormat?
@@ -56,14 +58,14 @@ final class RecordingWriter: @unchecked Sendable {
     }
 
     private func handle(_ src: AVAudioPCMBuffer) {
-        guard !paused, writer.status == .writing else {
-            if writer.status == .failed { onError(writer.error?.localizedDescription ?? "เขียนไฟล์ไม่สำเร็จ") }
-            return
-        }
+        guard !failed else { return }
+        if writer.status == .failed { fail(); return }
+        guard !paused, writer.status == .writing else { return }
         guard let out = convert(src), out.frameLength > 0 else { return }
         let pts = CMTime(value: frames, timescale: 48_000)
-        guard input.isReadyForMoreMediaData, let sb = Self.sampleBuffer(out, pts: pts) else { return }
-        if !input.append(sb) { onError(writer.error?.localizedDescription ?? "เขียนไฟล์ไม่สำเร็จ"); return }
+        guard input.isReadyForMoreMediaData else { dropped += 1; return }
+        guard let sb = Self.sampleBuffer(out, pts: pts) else { return }
+        if !input.append(sb) { fail(); return }
         frames += Int64(out.frameLength)
         let secs = Double(frames) / 48_000
         lock.lock(); _secs = secs; lock.unlock()
@@ -78,6 +80,16 @@ final class RecordingWriter: @unchecked Sendable {
             lastMeter = frames; sumSq = 0; sumN = 0
         }
     }
+
+    /// Latches the first failure (queue-confined) and reports it exactly once.
+    private func fail() {
+        guard !failed else { return }
+        failed = true
+        onError(writer.error?.localizedDescription ?? "เขียนไฟล์ไม่สำเร็จ")
+    }
+
+    /// Buffers dropped because the encoder was not ready (read after `finish()`).
+    var droppedBuffers: Int { queue.sync { dropped } }
 
     private func convert(_ src: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
         if src.format.sampleRate == 48_000, src.format.channelCount == 1,
