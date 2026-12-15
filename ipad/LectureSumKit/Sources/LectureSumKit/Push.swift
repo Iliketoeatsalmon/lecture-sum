@@ -7,6 +7,7 @@ extension SyncEngine {
     public func enqueue(_ item: OutboxItem) async throws {
         try store.enqueueOutbox(item)
         hub.emit([.outboxChanged])
+        if wakeOnEnqueue { Task { await self.pushPending() } }
     }
 
     public func pendingCount() async -> Int { (try? store.outboxQueuedCount()) ?? 0 }
@@ -157,12 +158,14 @@ extension SyncEngine {
         if d.id != id {   // server already had this PDF under another id
             try store.remapDocument(from: id, to: d.id)
             try store.outboxRemapDocument(from: id, to: d.id)
-            try? FileManager.default.removeItem(at: containerDir.appendingPathComponent(file))
             let fm = FileManager.default
             let oldPDF = pdfDir.appendingPathComponent("\(id).pdf"), newPDF = pdfDir.appendingPathComponent("\(d.id).pdf")
             if fm.fileExists(atPath: oldPDF.path) {
                 if fm.fileExists(atPath: newPDF.path) { try? fm.removeItem(at: oldPDF) } else { try? fm.moveItem(at: oldPDF, to: newPDF) }
             }
+            // Staging file (if it is a different path than the notebook copy) is no longer needed.
+            let staging = containerDir.appendingPathComponent(file)
+            if staging.standardizedFileURL != oldPDF.standardizedFileURL { try? fm.removeItem(at: staging) }
         }
         try store.upsert(d)
         return [.documentsChanged(courseId: d.courseId)]

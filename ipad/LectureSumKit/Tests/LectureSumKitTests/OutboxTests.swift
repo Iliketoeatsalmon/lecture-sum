@@ -146,6 +146,31 @@ final class OutboxTests: XCTestCase {
         XCTAssertFalse(api.calls.contains("POST /documents/dddddddddddd/pack"))
     }
 
+    func testDuplicateRemapKeepsNotebookPDF() async throws {
+        let pdf = tmp.appendingPathComponent("pdf"); try FileManager.default.createDirectory(at: pdf, withIntermediateDirectories: true)
+        try Data(repeating: 7, count: 10).write(to: pdf.appendingPathComponent("dddddddddddd.pdf"))
+        try store.upsert(Document(id: "dddddddddddd", courseId: "aaaaaaaaaaaa", title: "T", filename: "t.pdf", pending: true))
+        let api = FakeAPI { m, p, _, _ in
+            if m == "GET" { return (200, j(["offset": 10])) }
+            return (200, docJSON("ffffffffffff", "aaaaaaaaaaaa"))
+        }
+        let e = engine(api)
+        try await e.enqueue(.uploadDocument(id: "dddddddddddd", courseId: "aaaaaaaaaaaa", title: "T", file: "pdf/dddddddddddd.pdf"))
+        await e.pushPending()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pdf.appendingPathComponent("ffffffffffff.pdf").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pdf.appendingPathComponent("dddddddddddd.pdf").path))
+    }
+
+    func testEnqueueWakesPush() async throws {
+        let api = FakeAPI { _, p, _, _ in p == "/courses" ? (201, courseJSON("aaaaaaaaaaaa", "X")) : (404, Data()) }
+        let e = engine(api)
+        await e.setWakeOnEnqueue(true)
+        try store.upsert(Course(id: "aaaaaaaaaaaa", name: "X", pending: true))
+        try await e.enqueue(.createCourse(id: "aaaaaaaaaaaa", name: "X", color: nil))
+        for _ in 0..<10 where !api.calls.contains("POST /courses") { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertTrue(api.calls.contains("POST /courses"))
+    }
+
     func testResumeUsesServerOffsetAndMismatchRetry() async throws {
         try writeFile("d.pdf", 10)
         final class Up: BackgroundUploader, @unchecked Sendable {

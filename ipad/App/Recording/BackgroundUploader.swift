@@ -15,6 +15,7 @@ final class URLSessionUploader: NSObject, BackgroundUploader, URLSessionDataDele
     private var bodies: [Int: Data] = [:]
     private var temps: [Int: URL] = [:]
     private var requested: [Int: Int] = [:]
+    private var inFlight: Set<String> = []
     private var eventsDone: (() -> Void)?
     private var _session: URLSession?
 
@@ -57,6 +58,9 @@ final class URLSessionUploader: NSObject, BackgroundUploader, URLSessionDataDele
         guard let token = tokens.load() else { throw SyncError.unauthorized }
         let url = try await t.uploadURL(path: "/uploads/\(uploadId)?offset=\(offset)")
         // A background task for this upload id may already be running (e.g. before a relaunch): don't double-send.
+        guard lock.withLock({ inFlight.insert(uploadId).inserted }) else { throw UploadError.busy(offset) }
+        var started = false
+        defer { if !started { lock.withLock { _ = inFlight.remove(uploadId) } } }
         let running = await session.allTasks.contains { $0.taskDescription == uploadId && $0.state == .running }
         if running { throw UploadError.busy(offset) }
         var src = file, temp: URL?
@@ -72,6 +76,7 @@ final class URLSessionUploader: NSObject, BackgroundUploader, URLSessionDataDele
         let task = session.uploadTask(with: req, fromFile: src)
         task.taskDescription = uploadId
         let tid = task.taskIdentifier
+        started = true
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
                 lock.withLock {
@@ -79,7 +84,11 @@ final class URLSessionUploader: NSObject, BackgroundUploader, URLSessionDataDele
                     requested[tid] = offset
                     if let temp { temps[tid] = temp }
                 }
-                if Task.isCancelled { cancelWaiter(tid); return }   // the background task is never started
+                if Task.isCancelled {
+                    if let temp { try? FileManager.default.removeItem(at: temp) }
+                    lock.withLock { temps[tid] = nil; _ = inFlight.remove(uploadId) }
+                    cancelWaiter(tid); return
+                }   // the background task is never started
                 task.resume()
             }
         } onCancel: { [self] in cancelWaiter(tid) }
@@ -113,6 +122,7 @@ final class URLSessionUploader: NSObject, BackgroundUploader, URLSessionDataDele
         let id = task.taskIdentifier
         lock.lock()
         let c = waiting.removeValue(forKey: id), body = bodies.removeValue(forKey: id) ?? Data()
+        if let d = task.taskDescription { _ = inFlight.remove(d) }
         let temp = temps.removeValue(forKey: id), req = requested.removeValue(forKey: id) ?? 0, pinFailed = pinning.takePinFailure()
         lock.unlock()
         if let temp { try? FileManager.default.removeItem(at: temp) }

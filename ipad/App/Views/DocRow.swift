@@ -44,11 +44,12 @@ struct DocDetailView: View {
             }
             Button { Task { await openPack() } } label: {
                 if loadingPack { ProgressView() } else { Text("📖 ชุดทบทวน") }
-            }.buttonStyle(.borderedProminent).disabled(loadingPack)
+            }.buttonStyle(.borderedProminent).disabled(loadingPack || !["ready", "done"].contains(doc?.packStatus))
             Button(packLabel) {
                 Task {
                     if ["ready", "done"].contains(doc?.packStatus) { await openPack(); return }
-                    await model.requestPack(docId: docId); doc = model.docs.first { $0.id == docId } ?? doc
+                    doc?.packStatus = "queued"
+                    await model.requestPack(docId: docId)
                 }
             }
                 .buttonStyle(.bordered).disabled(packDisabled)
@@ -62,8 +63,8 @@ struct DocDetailView: View {
         .task(id: docId) { doc = model.docs.first { $0.id == docId } }
         .onChange(of: model.docs) { _, new in
             if let d = new.first(where: { $0.id == docId }) { doc = d }
-            else if doc != nil {   // id remapped by server (duplicate PDF) — reopen from the list
-                model.actionError = "สไลด์นี้มีอยู่บน Mac แล้ว จึงรวมเข้ากับไฟล์เดิม — เปิดใหม่จากรายการ"
+            else if doc != nil, (try? model.store?.document(id: docId)) == nil {   // remapped by server (duplicate PDF)
+                model.remapNotice = "สไลด์นี้มีอยู่บน Mac แล้ว จึงรวมเข้ากับไฟล์เดิม — เปิดใหม่จากรายการ"
                 dismiss()
             }
         }

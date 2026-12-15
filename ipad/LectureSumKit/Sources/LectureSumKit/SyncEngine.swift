@@ -58,6 +58,9 @@ public actor SyncEngine {
     var uploader: BackgroundUploader?
     var containerDir: URL
     var pushing = false
+    /// When set (foreground run loop), `enqueue` kicks `pushPending()` immediately instead of waiting for the long-poll.
+    var wakeOnEnqueue = false
+    func setWakeOnEnqueue(_ on: Bool) { wakeOnEnqueue = on }
 
     /// `containerDir`: base for relative outbox file paths and `conflicts/` (defaults to the parent of `pdfDir`).
     public init(store: LocalStore, transport: Transport, pdfDir: URL, orphanInkDir: URL,
@@ -111,6 +114,8 @@ public actor SyncEngine {
 
     public func runForeground() async {
         var backoff = 1.0
+        wakeOnEnqueue = true
+        defer { wakeOnEnqueue = false }
         while !Task.isCancelled {
             set(.connecting)
             do {

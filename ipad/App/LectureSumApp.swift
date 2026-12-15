@@ -34,8 +34,15 @@ struct LectureSumApp: App {
             .alert("นำเข้าไม่สำเร็จ", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
                 Button("ตกลง") { model.actionError = nil }
             } message: { Text(model.actionError ?? "") }
+            .alert("ไฟล์ถูกรวมกับของบน Mac", isPresented: Binding(get: { model.remapNotice != nil }, set: { if !$0 { model.remapNotice = nil } })) {
+                Button("ตกลง") { model.remapNotice = nil }
+            } message: { Text(model.remapNotice ?? "") }
             .onOpenURL { url in
-                if url.isFileURL, url.pathExtension.lowercased() == "pdf", model.isPaired { model.incomingPDF = url }
+                guard url.isFileURL, url.pathExtension.lowercased() == "pdf" else { return }
+                if model.isPaired { model.incomingPDF = url } else {
+                    if url.path.contains("/Inbox/") { try? FileManager.default.removeItem(at: url) }
+                    model.actionError = "จับคู่กับ Mac ก่อน แล้วลองนำเข้าอีกครั้ง"
+                }
             }
             .task { await model.checkRecovery() }
         }

@@ -24,6 +24,7 @@ extension AppModel {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
 
+        if let n = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, n > Self.maxPDFBytes { throw ImportError.tooLarge }
         let id = IDs.new()
         let rel = "PDF/\(id).pdf"
         let dest = paths.pdf.appendingPathComponent("\(id).pdf")
@@ -32,20 +33,25 @@ extension AppModel {
             let size = (try? dest.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
             if size > Self.maxPDFBytes { throw ImportError.tooLarge }
             guard let pdf = PDFDocument(url: dest) else { throw ImportError.unreadable }
-            if pdf.isLocked || pdf.isEncrypted { throw ImportError.locked }
+            if pdf.isLocked { throw ImportError.locked }
             let base = url.deletingPathExtension().lastPathComponent
             let raw = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let name = String((raw.isEmpty ? base.trimmingCharacters(in: .whitespacesAndNewlines) : raw).prefix(120))
+            let name = String(Self.oneLine(raw.isEmpty ? base : raw).prefix(120))
             let doc = Document(id: id, courseId: courseId, title: name, filename: url.lastPathComponent,
                                pages: pdf.pageCount, size: size, packStatus: "none", pending: true)
             try store.upsert(doc)
-            try await enqueueItem(.uploadDocument(id: id, courseId: courseId, title: name, file: rel))
+            do { try await enqueueItem(.uploadDocument(id: id, courseId: courseId, title: name, file: rel)) }
+            catch { try? store.deleteDocument(id: id); throw error }
             await refresh()
             return doc
         } catch {
             try? FileManager.default.removeItem(at: dest)
             throw error
         }
+    }
+
+    static func oneLine(_ s: String) -> String {
+        s.components(separatedBy: .newlines).joined(separator: " ").trimmingCharacters(in: .whitespaces)
     }
 
     private static func coordinatedCopy(from src: URL, to dest: URL) async throws {

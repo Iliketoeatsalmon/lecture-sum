@@ -23,6 +23,7 @@ final class AppModel {
     var showRecorder = false
     var incomingPDF: URL?
     var requestedTab: Int?
+    var remapNotice: String?
     var recovery: [RecoveryCandidate] = []
     let recorder = Recorder()
 

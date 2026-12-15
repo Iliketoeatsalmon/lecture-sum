@@ -10,6 +10,7 @@ struct IncomingPDFSheet: View {
     @State private var busy = false
     @State private var showNew = false
     @State private var newName = ""
+    @State private var errorText: String?
 
     private var courses: [Course] { model.courses.filter { !$0.archived } }
 
@@ -25,6 +26,7 @@ struct IncomingPDFSheet: View {
                     }
                     Button("＋ วิชาใหม่") { newName = ""; showNew = true }
                 }
+                if let errorText { Section { Text(errorText).foregroundStyle(.red) } }
                 Section("ชื่อสไลด์") {
                     TextField(url.deletingPathExtension().lastPathComponent, text: $title)
                 }
@@ -50,10 +52,10 @@ struct IncomingPDFSheet: View {
     }
 
     private func run() async {
-        busy = true
+        busy = true; errorText = nil
         let errs = await model.importPDFs([url], courseId: courseId, title: title)
         busy = false
-        if !errs.isEmpty { return }
+        if !errs.isEmpty { errorText = errs.joined(separator: "\n"); model.actionError = nil; return }
         model.selectCourse(courseId)
         model.requestedTab = 1
         finish()

@@ -80,6 +80,11 @@ final class Recorder {
     private func writerFailed() {
         guard state == .recording || state == .paused else { return }
         Task {
+            if RecordingMeta.shouldDiscard(duration: writer?.seconds ?? 0) {
+                await discardShort()
+                error = "บันทึกเสียงไม่ได้ (พื้นที่เต็ม?)"
+                return
+            }
             await stop()
             error = "บันทึกเสียงไม่ได้ (พื้นที่เต็ม?) — เก็บส่วนที่อัดได้แล้ว"
         }
@@ -142,6 +147,17 @@ final class Recorder {
         }
         teardown()
         return ok
+    }
+
+    /// Writer failed with < 1 s recorded: nothing worth uploading.
+    private func discardShort() async {
+        guard let dir, var m = meta, let writer else { teardown(); return }
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        await writer.finish()
+        m.state = "discarded"; try? m.write(to: dir)
+        try? FileManager.default.removeItem(at: RecordingMeta.audioURL(dir, m.jobId))
+        teardown()
     }
 
     private func teardown() {
