@@ -189,7 +189,12 @@ fi
 
 DEV_MAJOR="${DEV_OS%%.*}"
 if [ -n "${SDK_MAJOR:-}" ] && [ "${DEV_MAJOR:-0}" -gt "$SDK_MAJOR" ] 2>/dev/null; then
-  die "iPad ใช้ iPadOS $DEV_OS แต่ Xcode นี้รองรับถึง iOS $SDK_MAJOR — อัปเดต/ติดตั้ง Xcode ใหม่จาก App Store แล้วรันใหม่"
+  # Not fatal: an app built with an older SDK usually installs fine via devicectl
+  # (no debugger needed). Set LS_STRICT_SDK=1 to stop here instead.
+  if [ "${LS_STRICT_SDK:-0}" = "1" ]; then
+    die "iPad ใช้ iPadOS $DEV_OS แต่ Xcode นี้รองรับถึง iOS $SDK_MAJOR — อัปเดต/ติดตั้ง Xcode ใหม่จาก App Store แล้วรันใหม่"
+  fi
+  echo "⚠️  iPad ใช้ iPadOS $DEV_OS แต่ Xcode นี้รองรับถึง iOS $SDK_MAJOR — จะลองติดตั้งต่อ ถ้าไม่ผ่านให้อัปเดต Xcode"
 fi
 
 # ---------- 3. .local.env ----------
