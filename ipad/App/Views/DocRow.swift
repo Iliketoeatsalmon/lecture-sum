@@ -27,6 +27,7 @@ struct DocRow: View {
 struct DocDetailView: View {
     let docId: String
     @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
     @State private var doc: Document?
     @State private var showPack = false
     @State private var note: String?
@@ -44,8 +45,14 @@ struct DocDetailView: View {
             Button { Task { await openPack() } } label: {
                 if loadingPack { ProgressView() } else { Text("📖 ชุดทบทวน") }
             }.buttonStyle(.borderedProminent).disabled(loadingPack)
-            Button("✨ สรุปสไลด์") { Task { await model.requestPack(docId: docId); note = "ส่งคำขอสรุปแล้ว" } }
-                .buttonStyle(.bordered)
+            Button(packLabel) {
+                Task {
+                    if ["ready", "done"].contains(doc?.packStatus) { await openPack(); return }
+                    await model.requestPack(docId: docId); doc = model.docs.first { $0.id == docId } ?? doc
+                }
+            }
+                .buttonStyle(.bordered).disabled(packDisabled)
+            if doc?.pending == true { Text("ส่งไฟล์ให้ Mac ก่อน").font(.caption).foregroundStyle(.secondary) }
             Button("เปิดสมุด") { notebookPage = 1; openNotebook = true }.buttonStyle(.bordered)
             if let note { Text(note).foregroundStyle(.secondary) }
         }
@@ -53,6 +60,13 @@ struct DocDetailView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .navigationTitle(doc?.title ?? "สไลด์")
         .task(id: docId) { doc = model.docs.first { $0.id == docId } }
+        .onChange(of: model.docs) { _, new in
+            if let d = new.first(where: { $0.id == docId }) { doc = d }
+            else if doc != nil {   // id remapped by server (duplicate PDF) — reopen from the list
+                model.actionError = "สไลด์นี้มีอยู่บน Mac แล้ว จึงรวมเข้ากับไฟล์เดิม — เปิดใหม่จากรายการ"
+                dismiss()
+            }
+        }
         .navigationDestination(isPresented: $openNotebook) {
             NotebookView(docId: docId, title: doc?.title.isEmpty == false ? doc!.title : (doc?.filename ?? "สไลด์"),
                          startPage: notebookPage ?? 1)
@@ -67,6 +81,21 @@ struct DocDetailView: View {
                     .toolbar { Button("ปิด") { showPack = false } }
             }
             .presentationSizing(.page)
+        }
+    }
+
+    private var packDisabled: Bool {
+        guard let doc else { return true }
+        return doc.pending || ["queued", "running", "generating"].contains(doc.packStatus)
+    }
+
+    private var packLabel: String {
+        switch doc?.packStatus {
+        case "queued": "✨ รอคิว"
+        case "running", "generating": "✨ กำลังสรุป…"
+        case "ready", "done": "✨ เสร็จ — 📖 เปิดชุดทบทวน"
+        case "error": "✨ ผิดพลาด — ลองใหม่"
+        default: "✨ สรุปสไลด์"
         }
     }
 

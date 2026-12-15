@@ -21,6 +21,8 @@ final class AppModel {
     var actionError: String?
     var preferredHost: String?
     var showRecorder = false
+    var incomingPDF: URL?
+    var requestedTab: Int?
     var recovery: [RecoveryCandidate] = []
     let recorder = Recorder()
 

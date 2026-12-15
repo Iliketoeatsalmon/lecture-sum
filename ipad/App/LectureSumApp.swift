@@ -28,6 +28,15 @@ struct LectureSumApp: App {
                     Text("\(c.meta.title) (\(Recorder.clock(c.durationSec))) — กู้คืนและส่งให้ Mac?")
                 }
             }
+            .sheet(isPresented: Binding(get: { model.incomingPDF != nil }, set: { if !$0 { model.incomingPDF = nil } })) {
+                if let u = model.incomingPDF { IncomingPDFSheet(url: u).environment(model) }
+            }
+            .alert("นำเข้าไม่สำเร็จ", isPresented: Binding(get: { model.actionError != nil }, set: { if !$0 { model.actionError = nil } })) {
+                Button("ตกลง") { model.actionError = nil }
+            } message: { Text(model.actionError ?? "") }
+            .onOpenURL { url in
+                if url.isFileURL, url.pathExtension.lowercased() == "pdf", model.isPaired { model.incomingPDF = url }
+            }
             .task { await model.checkRecovery() }
         }
         .onChange(of: phase, initial: true) { _, new in model.setActive(new == .active) }

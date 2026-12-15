@@ -1,5 +1,6 @@
 import LectureSumKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum CourseRoute: Hashable { case job(String), doc(String) }
 
@@ -7,6 +8,7 @@ struct CourseView: View {
     let course: Course
     @Environment(AppModel.self) private var model
     @State private var tab = 0
+    @State private var picking = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,11 +41,26 @@ struct CourseView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { model.showRecorder = true } label: { Image(systemName: "record.circle") }
-                Button {} label: { Image(systemName: "doc.badge.plus") }.disabled(true)
-                Text("เร็วๆ นี้").font(.caption).foregroundStyle(.secondary)
+                Button { picking = true } label: { Image(systemName: "doc.badge.plus") }
             }
         }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { r in
+            if case .success(let urls) = r { Task { await importFiles(urls) } }
+            else if case .failure(let e) = r { model.actionError = e.localizedDescription }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            let pdfs = urls.filter { $0.pathExtension.lowercased() == "pdf" }
+            guard !pdfs.isEmpty else { return false }
+            Task { await importFiles(pdfs) }
+            return true
+        }
+        .onChange(of: model.requestedTab) { _, t in if let t { tab = t; model.requestedTab = nil } }
         .onAppear { model.selectCourse(course.id) }
+    }
+
+    private func importFiles(_ urls: [URL]) async {
+        let errs = await model.importPDFs(urls, courseId: course.id)
+        if errs.count < urls.count { tab = 1 }
     }
 
     private func empty(_ t: String, _ icon: String) -> some View {
